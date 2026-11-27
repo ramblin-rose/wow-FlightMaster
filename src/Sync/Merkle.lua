@@ -27,7 +27,7 @@ end
 --------------------------------
 local function rebuild(self)
 	local s = self:EnsureSyncState()
-	if not s.merkleDirty then
+	if not s.merkleDirty and s.timeKeyLists and s.pathKeyLists then
 		return
 	end
 	local timeLists = {}
@@ -42,24 +42,32 @@ local function rebuild(self)
 			timeLists[i][#timeLists[i] + 1] = {
 				key = originID .. ":" .. destID,
 				hash = self:HashFlightTimeRecord(originID, destID, seconds, n),
+				o = originID,
+				d = destID,
+				s = seconds,
+				n = n,
 			}
 		end)
 	end
 	if self.ForEachFlightPath then
-		self:ForEachFlightPath(function(originID, destID, samples, n)
-			local inst, pts = self:QuantizePathPoints(samples)
-			if not pts then
+		self:ForEachFlightPath(function(originID, destID, samples, n, gen)
+			local h = self:HashFlightPathRecord(originID, destID, samples, n, gen)
+			if not h then
 				return
 			end
 			local i = bucketIndex(self, originID)
 			pathLists[i][#pathLists[i] + 1] = {
 				key = originID .. ":" .. destID,
-				hash = self:HashFlightPathPoints(originID, destID, n, inst, pts),
+				hash = h,
+				o = originID,
+				d = destID,
 			}
 		end)
 	end
 	s.timeBuckets = {}
 	s.pathBuckets = {}
+	s.timeKeyLists = timeLists
+	s.pathKeyLists = pathLists
 	for i = 1, BUCKETS do
 		s.timeBuckets[i] = hashList(self, timeLists[i])
 		s.pathBuckets[i] = hashList(self, pathLists[i])
@@ -102,12 +110,16 @@ function AddOn:CollectSyncBucketTimes(index)
 	if not index or index < 1 or index > BUCKETS then
 		return nil
 	end
+	rebuild(self)
+	local list = self.sync.timeKeyLists and self.sync.timeKeyLists[index]
+	if not list then
+		return {}
+	end
 	local recs = {}
-	self:ForEachFlightTime(function(originID, destID, seconds, n)
-		if bucketIndex(self, originID) == index then
-			recs[#recs + 1] = { o = originID, d = destID, s = seconds, n = n }
-		end
-	end)
+	for i = 1, #list do
+		local e = list[i]
+		recs[i] = { o = e.o, d = e.d, s = e.s, n = e.n }
+	end
 	return recs
 end
 --------------------------------
@@ -116,20 +128,16 @@ function AddOn:CollectSyncBucketPathKeys(index)
 	if not index or index < 1 or index > BUCKETS then
 		return nil
 	end
+	rebuild(self)
+	local list = self.sync.pathKeyLists and self.sync.pathKeyLists[index]
+	if not list then
+		return {}
+	end
 	local recs = {}
-	self:ForEachFlightPath(function(originID, destID, samples, n)
-		local inst, pts = self:QuantizePathPoints(samples)
-		if not pts then
-			return
-		end
-		if bucketIndex(self, originID) == index then
-			recs[#recs + 1] = {
-				o = originID,
-				d = destID,
-				h = self:HashFlightPathPoints(originID, destID, n, inst, pts),
-			}
-		end
-	end)
+	for i = 1, #list do
+		local e = list[i]
+		recs[i] = { o = e.o, d = e.d, h = e.hash }
+	end
 	return recs
 end
 --------------------------------

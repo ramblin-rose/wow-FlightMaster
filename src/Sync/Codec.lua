@@ -61,10 +61,24 @@ function AddOn:HashFlightTimeRecord(originID, destID, seconds, n)
 	return AddOn:SyncAdler32(string.format("t:%d:%d:%d:%d", originID, destID, seconds, n or 1))
 end
 --------------------------------
-function AddOn:HashFlightPathPoints(originID, destID, n, instanceID, pts)
-	local parts = {
-		string.format("p:%d:%d:%d:%d", originID, destID, n or 1, instanceID or 0),
-	}
+function AddOn:HashFlightPathPoints(originID, destID, n, instanceID, pts, gen)
+	gen = tonumber(gen) or 0
+	if gen < 1 then
+		gen = 0
+	else
+		gen = math.floor(gen)
+	end
+	-- Generation 0 matches the pre-schema hash so legacy rumors still verify.
+	local parts
+	if gen > 0 then
+		parts = {
+			string.format("p:%d:%d:%d:%d:%d", originID, destID, n or 1, instanceID or 0, gen),
+		}
+	else
+		parts = {
+			string.format("p:%d:%d:%d:%d", originID, destID, n or 1, instanceID or 0),
+		}
+	end
 	if type(pts) == "table" then
 		for i = 1, #pts do
 			local p = pts[i]
@@ -74,6 +88,17 @@ function AddOn:HashFlightPathPoints(originID, destID, n, instanceID, pts)
 		end
 	end
 	return AddOn:SyncAdler32(table.concat(parts, ":"))
+end
+--------------------------------
+function AddOn:HashFlightPathRecord(originID, destID, samples, n, gen)
+	if type(samples) ~= "table" then
+		return
+	end
+	local inst, pts = self:QuantizePathPoints(samples)
+	if not pts then
+		return
+	end
+	return self:HashFlightPathPoints(originID, destID, n, inst, pts, gen), inst, pts
 end
 --------------------------------
 function AddOn:PackBucketHashes(hashes)
@@ -98,6 +123,9 @@ end
 function AddOn:QuantizePathPoints(samples)
 	if type(samples) ~= "table" or #samples < 1 then
 		return nil
+	end
+	if #samples > MAX_WIRE_POINTS and self.SimplifyFlightPath then
+		samples = self:SimplifyFlightPath(samples, nil, MAX_WIRE_POINTS) or samples
 	end
 	local n = #samples
 	local picked = {}

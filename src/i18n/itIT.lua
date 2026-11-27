@@ -67,6 +67,12 @@ L.configAutoCancelShapeShift = "Annulla automaticamente la mutaforma"
 L.configArrivalSound = "Suono di arrivo"
 L.configShowSmoothRoutes = "Disegna le rotte di volo effettive"
 L.configShowSmoothRoutesDesc = "Disegna le rotte di volo registrate sulla mappa di volo"
+L.configShareFlightData = "Condividi i dati di volo"
+L.configShareFlightDataDesc =
+	"Scambia tempi di volo e rotte scoperti con gli altri utenti di Flight Master su questo reame e fazione. La condivisione si interrompe in combattimento e nelle spedizioni o incursioni."
+L.configShareFlightPaths = "Condividi le rotte di volo"
+L.configShareFlightPathsDesc =
+	"Include le polilinee registrate durante la condivisione. I tempi restano condivisi se questa opzione è disattivata."
 L.oggNone = "Nessuno"
 L.oggArrive = "Arrivo"
 L.oggDang = "Dang"

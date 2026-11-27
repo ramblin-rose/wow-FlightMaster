@@ -45,6 +45,28 @@ local function timerLib(self)
 	return self.Timer or AddOn.Timer
 end
 --------------------------------
+-- Heavy merkle hashing and path RDP must not run under the combat script
+-- watchdog, or while a dungeon/raid instance is using the CPU budget.
+function AddOn:CanExchangeSyncData()
+	local s = self.sync
+	if s and s.loopback then
+		return true
+	end
+	if InCombatLockdown and InCombatLockdown() then
+		return false
+	end
+	if UnitAffectingCombat and UnitAffectingCombat("player") then
+		return false
+	end
+	if type(IsInInstance) == "function" then
+		local inInstance, instanceType = IsInInstance()
+		if inInstance and (instanceType == "party" or instanceType == "raid") then
+			return false
+		end
+	end
+	return true
+end
+--------------------------------
 local function notePeer(self, sender)
 	if type(sender) ~= "string" or sender == "" then
 		return
@@ -88,6 +110,9 @@ end
 local function pumpReplyQueue(self)
 	local s = self:EnsureSyncState()
 	if s.replyBusy then
+		return
+	end
+	if not self:CanExchangeSyncData() then
 		return
 	end
 	local job
@@ -196,12 +221,18 @@ function AddOn:AnnounceSyncPresence()
 	if not s.started or not self:GetShareFlightData() then
 		return
 	end
+	if not self:CanExchangeSyncData() then
+		return
+	end
 	self:BroadcastSyncMessage({ t = "P" }, 1)
 end
 --------------------------------
 function AddOn:WhisperSyncDigests(target)
 	local s = self:EnsureSyncState()
 	if not s.started or not self:GetShareFlightData() or type(target) ~= "string" then
+		return
+	end
+	if not self:CanExchangeSyncData() then
 		return
 	end
 	self:WhisperSyncMessage(self:BuildTimeDigestMessage(), target, 1)
@@ -233,7 +264,9 @@ local function schedulePeriodicAntiEntropy(self)
 	s.periodicTimer = timerLib(self):ScheduleTimer(function()
 		s.periodicTimer = nil
 		if s.started and self:GetShareFlightData() then
-			self:WhisperSyncDigestsToRandomPeer()
+			if self:CanExchangeSyncData() then
+				self:WhisperSyncDigestsToRandomPeer()
+			end
 			schedulePeriodicAntiEntropy(self)
 		end
 	end, PERIODIC_DIGEST + math.random(0, PERIODIC_JITTER))
@@ -250,7 +283,7 @@ local function handleRumor(self, msg)
 		if not self:GetShareFlightPaths() then
 			return
 		end
-		applied = self:MergeRemoteFlightPath(msg.o, msg.d, msg.n, msg.i, msg.p, msg.h)
+		applied = self:MergeRemoteFlightPath(msg.o, msg.d, msg.n, msg.i, msg.p, msg.h, msg.g)
 		if applied then
 			self:InfectFlightRumor("p", msg.o, msg.d)
 		end
@@ -372,13 +405,10 @@ local function handlePathKeys(self, msg, sender)
 		if type(e) == "table" then
 			local o, d = tonumber(e.o), tonumber(e.d)
 			if o and d then
-				local samples, n = self:GetFlightPathMeta(o, d)
+				local samples, n, gen = self:GetFlightPathMeta(o, d)
 				local have
 				if samples then
-					local inst, pts = self:QuantizePathPoints(samples)
-					if pts then
-						have = self:HashFlightPathPoints(o, d, n, inst, pts)
-					end
+					have = self:HashFlightPathRecord(o, d, samples, n, gen)
 				end
 				if have ~= e.h then
 					want[#want + 1] = { o = o, d = d }
@@ -405,24 +435,14 @@ local function handleGetPath(self, msg, sender)
 		local e = entries[i]
 		if type(e) == "table" then
 			local o, d = tonumber(e.o), tonumber(e.d)
-			local samples, n = self:GetFlightPathMeta(o, d)
-			if samples then
-				local inst, pts = self:QuantizePathPoints(samples)
-				if pts then
-					local origin, dest, sampleN = o, d, n
-					enqueuePathReply(self, function()
-						self:WhisperSyncMessage({
-							t = "R",
-							k = "p",
-							o = origin,
-							d = dest,
-							n = sampleN,
-							i = inst,
-							p = pts,
-							h = self:HashFlightPathPoints(origin, dest, sampleN, inst, pts),
-						}, sender, BATCH_ENCODE_LEVEL)
-					end)
-				end
+			if o and d and self:GetFlightPathMeta(o, d) then
+				local origin, dest = o, d
+				enqueuePathReply(self, function()
+					local msg = self:BuildPathRumorMessage(origin, dest)
+					if msg then
+						self:WhisperSyncMessage(msg, sender, BATCH_ENCODE_LEVEL)
+					end
+				end)
 			end
 		end
 	end
@@ -433,6 +453,9 @@ function AddOn:HandleFlightSyncMessage(msg, distribution, sender)
 		return
 	end
 	notePeer(self, sender)
+	if not self:CanExchangeSyncData() then
+		return
+	end
 	local t = msg.t
 	if t == "P" then
 		return
@@ -471,6 +494,9 @@ function AddOn:NotifySyncTaxiMapOpened()
 	if not s.started or not self:GetShareFlightData() then
 		return
 	end
+	if not self:CanExchangeSyncData() then
+		return
+	end
 	local now = GetTime()
 	if now - s.lastDigestWhisper < TAXI_DIGEST_GAP then
 		return
@@ -478,10 +504,32 @@ function AddOn:NotifySyncTaxiMapOpened()
 	self:WhisperSyncDigestsToRandomPeer()
 end
 --------------------------------
+function AddOn:OnSyncContextChanged()
+	if not self:CanExchangeSyncData() then
+		return
+	end
+	local s = self:EnsureSyncState()
+	if not s.started or not self:GetShareFlightData() then
+		return
+	end
+	pumpReplyQueue(self)
+	local now = GetTime()
+	if now - (s.lastDigestWhisper or 0) < TAXI_DIGEST_GAP then
+		return
+	end
+	self:WhisperSyncDigestsToRandomPeer()
+end
+--------------------------------
 function AddOn:PrintSyncStatus()
 	local s = self:EnsureSyncState()
-	local root = select(1, self:GetSyncTimeDigest())
-	local pathRoot = select(1, self:GetSyncPathDigest())
+	local root, pathRoot
+	if self:CanExchangeSyncData() then
+		root = select(1, self:GetSyncTimeDigest())
+		pathRoot = select(1, self:GetSyncPathDigest())
+	else
+		root = s.timeRoot
+		pathRoot = s.pathRoot
+	end
 	local channel = self:GetSyncChannelId() or 0
 	self:Print(
 		string.format(
@@ -557,5 +605,7 @@ function AddOn:InitSync()
 	self:AddMessageHandler(self.Message.DISABLE_ADDON, function()
 		self:StopFlightSync()
 	end)
+	self:RegisterEvent("PLAYER_REGEN_ENABLED", "OnSyncContextChanged")
+	self:RegisterEvent("PLAYER_ENTERING_WORLD", "OnSyncContextChanged")
 	self:StartFlightSync()
 end

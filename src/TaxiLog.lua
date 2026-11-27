@@ -6,13 +6,21 @@ local AddOn = _G[select(1, ...)]
 local FLIGHT_DATA_VERSION = 1
 local TAKEOFF_INTERVAL = 0.1
 local TAKEOFF_TIMEOUT = 15
-local PATH_SAMPLE_INTERVAL = 5
+-- Dense raw samples; SetFlightPath runs RDP before storing.
+local PATH_SAMPLE_INTERVAL = 0.5
+-- Local flights stamp this. Missing `g` on disk or wire is generation 0.
+local PATH_SCHEMA_GENERATION = 1
+local MAX_PATH_GENERATION = 255
 
 local pending
 local watchTimer
 local pathTimer
 local controlEventRegistered
+local restoreInProgress
+local savedActiveFlight
 local normalizePathSamples
+local RESTORE_MAX_WAIT = 60
+local GROUNDED_STREAK_NEEDED = 20
 --------------------------------
 function AddOn:GetClientFamily()
 	local build = select(4, GetBuildInfo())
@@ -99,13 +107,21 @@ local function readTimeRecord(value)
 	end
 end
 --------------------------------
+local function normalizePathGeneration(v)
+	v = tonumber(v)
+	if not v or v ~= v or v < 0 or v > MAX_PATH_GENERATION then
+		return 0
+	end
+	return math.floor(v)
+end
+--------------------------------
 local function readPathRecord(value)
 	if type(value) ~= "table" or not value.samples then
 		return nil
 	end
 	local samples = normalizePathSamples(value.samples)
 	if samples then
-		return samples, math.max(1, math.floor(tonumber(value.n) or 1))
+		return samples, math.max(1, math.floor(tonumber(value.n) or 1)), normalizePathGeneration(value.g)
 	end
 end
 --------------------------------
@@ -349,6 +365,28 @@ function AddOn:GetOriginTaxiNodeID()
 	return AddOn:GetTaxiNodeIDForSlot(AddOn:GetCurrentTaxiSlot())
 end
 --------------------------------
+local function flightNodeIDs(flight)
+	if type(flight) ~= "table" then
+		return
+	end
+	local originID = tonumber(flight.originID)
+	local destID = tonumber(flight.destID)
+	if originID and destID and originID > 0 and destID > 0 and originID ~= destID then
+		return originID, destID
+	end
+end
+--------------------------------
+function AddOn:GetActiveFlightNodeIDs()
+	if not UnitOnTaxi("player") then
+		return
+	end
+	local originID, destID = flightNodeIDs(pending)
+	if originID then
+		return originID, destID
+	end
+	return flightNodeIDs(savedActiveFlight())
+end
+--------------------------------
 function AddOn:GetFlightTimeMeta(originNodeID, destNodeID)
 	originNodeID = tonumber(originNodeID)
 	destNodeID = tonumber(destNodeID)
@@ -518,7 +556,7 @@ local function copyPathSamples(samples)
 	return copy
 end
 --------------------------------
-local function writePathRecord(owner, originNodeID, destNodeID, samples, n, silent)
+local function writePathRecord(owner, originNodeID, destNodeID, samples, n, silent, gen)
 	local store = ensurePathStore(owner)
 	if not store then
 		return false
@@ -528,13 +566,22 @@ local function writePathRecord(owner, originNodeID, destNodeID, samples, n, sile
 		from = {}
 		store.paths[originNodeID] = from
 	end
-	from[destNodeID] = { samples = samples, n = n }
+	gen = normalizePathGeneration(gen)
+	local rec = { samples = samples, n = n }
+	if gen > 0 then
+		rec.g = gen
+	end
+	from[destNodeID] = rec
 	if not silent then
 		notifyObservation(owner, "p", originNodeID, destNodeID)
 	elseif owner.InvalidateSyncMerkle then
 		owner:InvalidateSyncMerkle()
 	end
 	return true
+end
+--------------------------------
+function AddOn:GetPathSchemaGeneration()
+	return PATH_SCHEMA_GENERATION
 end
 --------------------------------
 function AddOn:SetFlightPath(originNodeID, destNodeID, samples)
@@ -547,11 +594,14 @@ function AddOn:SetFlightPath(originNodeID, destNodeID, samples)
 	if not copy then
 		return
 	end
+	if self.SimplifyFlightPath then
+		copy = self:SimplifyFlightPath(copy) or copy
+	end
 	local _, oldN = self:GetFlightPathMeta(originNodeID, destNodeID)
-	writePathRecord(self, originNodeID, destNodeID, copy, (oldN or 0) + 1, false)
+	writePathRecord(self, originNodeID, destNodeID, copy, (oldN or 0) + 1, false, PATH_SCHEMA_GENERATION)
 end
 --------------------------------
-function AddOn:ApplySyncedFlightPath(originNodeID, destNodeID, samples, n)
+function AddOn:ApplySyncedFlightPath(originNodeID, destNodeID, samples, n, gen)
 	originNodeID = tonumber(originNodeID)
 	destNodeID = tonumber(destNodeID)
 	n = math.max(1, math.floor(tonumber(n) or 1))
@@ -562,7 +612,7 @@ function AddOn:ApplySyncedFlightPath(originNodeID, destNodeID, samples, n)
 	if not copy then
 		return
 	end
-	writePathRecord(self, originNodeID, destNodeID, copy, n, true)
+	writePathRecord(self, originNodeID, destNodeID, copy, n, true, gen)
 end
 --------------------------------
 function AddOn:ForEachFlightPath(fn)
@@ -578,9 +628,9 @@ function AddOn:ForEachFlightPath(fn)
 		if origin and type(tos) == "table" then
 			for dest, value in pairs(tos) do
 				dest = tonumber(dest)
-				local samples, n = readPathRecord(value)
+				local samples, n, gen = readPathRecord(value)
 				if dest and samples then
-					fn(origin, dest, samples, n)
+					fn(origin, dest, samples, n, gen)
 				end
 			end
 		end
@@ -723,21 +773,51 @@ local function nowServerTime()
 	return time()
 end
 --------------------------------
+local function characterFlightStore()
+	return AddOn.db and AddOn.db.char
+end
+--------------------------------
+function savedActiveFlight()
+	local store = characterFlightStore()
+	local saved = store and store.activeFlight
+	if type(saved) == "table" then
+		return saved
+	end
+end
+--------------------------------
+local function adoptLegacyActiveFlight()
+	local legacy = AddOn.db and AddOn.db.global and AddOn.db.global.activeFlight
+	if type(legacy) ~= "table" then
+		return
+	end
+	local store = characterFlightStore()
+	if store then
+		store.activeFlight = legacy
+	end
+	AddOn.db.global.activeFlight = nil
+	return legacy
+end
+--------------------------------
 local function clearActiveFlight()
-	if AddOn.db and AddOn.db.global then
-		AddOn.db.global.activeFlight = nil
+	local store = characterFlightStore()
+	if store then
+		store.activeFlight = nil
 	end
 end
 --------------------------------
 local function persistActiveFlight()
-	if not AddOn.db or not AddOn.db.global then
+	local store = characterFlightStore()
+	if not store then
 		return
 	end
-	if not pending or not pending.confirmed or not pending.duration or pending.duration < 1 then
-		AddOn.db.global.activeFlight = nil
+	if not pending then
 		return
 	end
-	AddOn.db.global.activeFlight = {
+	if not pending.confirmed or not pending.duration or pending.duration < 1 then
+		store.activeFlight = nil
+		return
+	end
+	store.activeFlight = {
 		originID = pending.originID,
 		destID = pending.destID,
 		destName = pending.destName,
@@ -750,6 +830,9 @@ local function persistActiveFlight()
 		known = pending.known,
 		pathSamples = pending.pathSamples,
 	}
+	if AddOn.db.global then
+		AddOn.db.global.activeFlight = nil
+	end
 end
 --------------------------------
 local function stopFlightPathSampling()
@@ -967,24 +1050,65 @@ local function restoredProgressIsValid(saved, elapsed)
 	if not tonumber(saved.startServerTime) then
 		return false
 	end
-	if type(elapsed) ~= "number" or elapsed < 0 or elapsed >= duration then
+	if type(elapsed) ~= "number" or elapsed < 0 then
 		return false
 	end
 	return true
 end
 --------------------------------
+local function isDefinitelyGrounded()
+	if UnitOnTaxi("player") then
+		return false
+	end
+	if type(HasFullControl) == "function" then
+		return HasFullControl() == true
+	end
+	return false
+end
+--------------------------------
+function AddOn:OnTaxiControlLost()
+	if pending and pending.confirmed then
+		return
+	end
+	if UnitOnTaxi("player") then
+		self:RestoreInFlightSession()
+	end
+end
+--------------------------------
 function AddOn:RestoreInFlightSession()
-	local saved = AddOn.db and AddOn.db.global and AddOn.db.global.activeFlight
+	if restoreInProgress or (pending and pending.confirmed) then
+		return
+	end
+	local saved = savedActiveFlight()
+	if type(saved) ~= "table" then
+		saved = AddOn.db and AddOn.db.global and AddOn.db.global.activeFlight
+	end
 	if type(saved) ~= "table" or not tonumber(saved.startServerTime) or not tonumber(saved.duration) then
 		return
 	end
+	restoreInProgress = true
 	local attempts = 0
+	local groundedStreak = 0
+	local maxAttempts = math.floor(RESTORE_MAX_WAIT / TAKEOFF_INTERVAL)
+	local function finishRestore()
+		restoreInProgress = false
+	end
 	local function tryRestore()
+		if pending and pending.confirmed then
+			finishRestore()
+			return
+		end
 		if UnitOnTaxi("player") then
+			if not savedActiveFlight() then
+				saved = adoptLegacyActiveFlight() or saved
+			end
 			local elapsed = nowServerTime() - saved.startServerTime
 			if elapsed < 0 then
-				clearActiveFlight()
-				return
+				elapsed = 0
+			end
+			local samples = saved.pathSamples
+			if type(normalizePathSamples) == "function" then
+				samples = normalizePathSamples(samples) or samples
 			end
 			pending = {
 				originID = saved.originID,
@@ -999,7 +1123,7 @@ function AddOn:RestoreInFlightSession()
 				arrivalClock = saved.arrivalClock,
 				numHops = saved.numHops,
 				known = saved.known,
-				pathSamples = saved.pathSamples,
+				pathSamples = samples,
 			}
 			if not controlEventRegistered then
 				controlEventRegistered = true
@@ -1007,7 +1131,8 @@ function AddOn:RestoreInFlightSession()
 			end
 			startFlightPathSampling()
 			startFlightTimeWatch()
-			if restoredProgressIsValid(saved, elapsed) then
+			persistActiveFlight()
+			if restoredProgressIsValid(saved, elapsed) and AddOn.StartFlightTimerBar then
 				AddOn:StartFlightTimerBar(
 					saved.originID,
 					saved.destID,
@@ -1020,11 +1145,27 @@ function AddOn:RestoreInFlightSession()
 					saved.known
 				)
 			end
+			finishRestore()
 			return
 		end
+		if isDefinitelyGrounded() then
+			groundedStreak = groundedStreak + 1
+			if groundedStreak >= GROUNDED_STREAK_NEEDED then
+				if savedActiveFlight() then
+					clearActiveFlight()
+				end
+				finishRestore()
+				return
+			end
+		else
+			groundedStreak = 0
+		end
 		attempts = attempts + 1
-		if attempts >= 50 then
-			clearActiveFlight()
+		if attempts >= maxAttempts then
+			if savedActiveFlight() then
+				clearActiveFlight()
+			end
+			finishRestore()
 			return
 		end
 		AddOn.Timer:ScheduleTimer(tryRestore, TAKEOFF_INTERVAL)
@@ -1043,6 +1184,12 @@ function AddOn:InitTaxiLog()
 	if self.InvalidateSyncMerkle then
 		self:InvalidateSyncMerkle()
 	end
+	if AddOn.db and AddOn.db.RegisterCallback then
+		AddOn.db.RegisterCallback(AddOn, "OnDatabaseShutdown", function()
+			persistActiveFlight()
+		end)
+	end
+	AddOn:RegisterEvent("PLAYER_CONTROL_LOST", "OnTaxiControlLost")
 
 	AddOn:SecureHook("TaxiRequestEarlyLanding", invalidateFlightTimeSample)
 	if ConfirmSummon then

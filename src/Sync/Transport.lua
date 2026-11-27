@@ -1,9 +1,9 @@
 local AddOn = _G[select(1, ...)]
 --------------------------------
 local PREFIX = "FMSync"
-local CHANNEL_NAME = "FlightMaster"
-local JOIN_RETRY_MAX = 6
-local JOIN_RETRY_DELAY = 2
+-- Legacy chat-channel names from earlier builds. Sync no longer joins a
+-- visible channel; these are left on login so old memberships disappear.
+local STALE_CHANNEL_NAMES = { "FlightMaster", "Flight Master" }
 local RATE_WINDOW = 10
 local RATE_MAX = 30
 
@@ -32,39 +32,24 @@ local function samePlayer(self, sender)
 	return sender == me
 end
 --------------------------------
-local function hideChannel()
-	if not ChatFrame_RemoveChannel then
-		return
-	end
-	for i = 1, (NUM_CHAT_WINDOWS or 10) do
-		local frame = _G["ChatFrame" .. i]
-		if frame then
-			ChatFrame_RemoveChannel(frame, CHANNEL_NAME)
+local function leaveStaleSyncChannel()
+	for i = 1, #STALE_CHANNEL_NAMES do
+		local name = STALE_CHANNEL_NAMES[i]
+		if ChatFrame_RemoveChannel then
+			for w = 1, (NUM_CHAT_WINDOWS or 10) do
+				local frame = _G["ChatFrame" .. w]
+				if frame then
+					ChatFrame_RemoveChannel(frame, name)
+				end
+			end
+		end
+		if LeaveChannelByName and GetChannelName then
+			local id = GetChannelName(name)
+			if type(id) == "number" and id > 0 then
+				LeaveChannelByName(name)
+			end
 		end
 	end
-end
---------------------------------
-local function resolveChannelId()
-	local id = GetChannelName(CHANNEL_NAME)
-	if type(id) == "number" and id > 0 then
-		return id
-	end
-end
---------------------------------
-local function tryJoinChannel(self)
-	local s = self:EnsureSyncState()
-	if JoinTemporaryChannel then
-		JoinTemporaryChannel(CHANNEL_NAME)
-	elseif JoinChannelByName then
-		JoinChannelByName(CHANNEL_NAME)
-	end
-	local id = resolveChannelId()
-	if id then
-		s.channelId = id
-		hideChannel()
-		return true
-	end
-	return false
 end
 --------------------------------
 local function stopJoinRetries(self)
@@ -80,7 +65,7 @@ function AddOn:GetSyncPrefix()
 end
 --------------------------------
 function AddOn:GetSyncChannelName()
-	return CHANNEL_NAME
+	return nil
 end
 --------------------------------
 function AddOn:GetSyncChannelId()
@@ -88,11 +73,6 @@ function AddOn:GetSyncChannelId()
 	if s.loopback then
 		return s.channelId or 1
 	end
-	if s.channelId and s.channelId > 0 then
-		return s.channelId
-	end
-	s.channelId = resolveChannelId()
-	return s.channelId
 end
 --------------------------------
 function AddOn:JoinSyncChannel()
@@ -102,16 +82,8 @@ function AddOn:JoinSyncChannel()
 		return true
 	end
 	stopJoinRetries(self)
-	s.joinAttempts = 0
-	if tryJoinChannel(self) then
-		return true
-	end
-	s.joinTimer = (self.Timer or AddOn.Timer):ScheduleRepeatingTimer(function()
-		s.joinAttempts = (s.joinAttempts or 0) + 1
-		if tryJoinChannel(self) or s.joinAttempts >= JOIN_RETRY_MAX then
-			stopJoinRetries(self)
-		end
-	end, JOIN_RETRY_DELAY)
+	s.channelId = nil
+	leaveStaleSyncChannel()
 	return false
 end
 --------------------------------
@@ -122,9 +94,7 @@ function AddOn:LeaveSyncChannel()
 	if s.loopback then
 		return
 	end
-	if LeaveChannelByName then
-		LeaveChannelByName(CHANNEL_NAME)
-	end
+	leaveStaleSyncChannel()
 end
 --------------------------------
 local function rateOk(self, sender)
@@ -141,6 +111,9 @@ end
 --------------------------------
 function AddOn:SendSyncMessage(msg, distribution, target, prio, level)
 	if type(msg) ~= "table" or type(distribution) ~= "string" then
+		return false
+	end
+	if self.CanExchangeSyncData and not self:CanExchangeSyncData() then
 		return false
 	end
 	local encoded = self:SyncEncode(msg, level)
@@ -221,4 +194,13 @@ function AddOn:InitSyncTransport()
 	end
 	commRegistered = true
 	self:RegisterComm(PREFIX, "OnFlightSyncComm")
+	local f = CreateFrame("Frame")
+	f:RegisterEvent("CHANNEL_UI_UPDATE")
+	f:SetScript("OnEvent", function()
+		local s = self.sync
+		if s and s.loopback then
+			return
+		end
+		leaveStaleSyncChannel()
+	end)
 end

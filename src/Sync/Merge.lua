@@ -4,6 +4,7 @@ local MAX_SECONDS = 3600
 local MAX_N = 1000000
 local MAX_ID = 2147483647
 local MAX_POINTS = 16
+local MAX_GEN = 255
 --------------------------------
 local function boundedInt(v, minV, maxV)
 	v = tonumber(v)
@@ -61,7 +62,7 @@ function AddOn:MergeRemoteFlightTime(originID, destID, seconds, n, hash)
 	return true
 end
 --------------------------------
-function AddOn:MergeRemoteFlightPath(originID, destID, n, instanceID, pts, hash)
+function AddOn:MergeRemoteFlightPath(originID, destID, n, instanceID, pts, hash, gen)
 	originID = boundedInt(originID, 1, MAX_ID)
 	destID = boundedInt(destID, 1, MAX_ID)
 	if n == nil then
@@ -69,17 +70,22 @@ function AddOn:MergeRemoteFlightPath(originID, destID, n, instanceID, pts, hash)
 	else
 		n = boundedInt(n, 1, MAX_N)
 	end
+	if gen == nil then
+		gen = 0
+	else
+		gen = boundedInt(gen, 0, MAX_GEN)
+	end
 	if instanceID ~= nil then
 		instanceID = boundedInt(instanceID, 0, MAX_ID)
 		if not instanceID then
 			return false
 		end
 	end
-	if not originID or not destID or not n or type(pts) ~= "table" or #pts < 1 or #pts > MAX_POINTS then
+	if not originID or not destID or not n or gen == nil or type(pts) ~= "table" or #pts < 1 or #pts > MAX_POINTS then
 		return false
 	end
 	if type(hash) == "number" then
-		local expected = self:HashFlightPathPoints(originID, destID, n, instanceID, pts)
+		local expected = self:HashFlightPathPoints(originID, destID, n, instanceID, pts, gen)
 		if hash ~= expected then
 			return false
 		end
@@ -88,22 +94,32 @@ function AddOn:MergeRemoteFlightPath(originID, destID, n, instanceID, pts, hash)
 	if not samples then
 		return false
 	end
-	local localSamples, localN = self:GetFlightPathMeta(originID, destID)
+	local localSamples, localN, localGen = self:GetFlightPathMeta(originID, destID)
+	localGen = localGen or 0
 	if localSamples then
-		if #localSamples > #samples then
+		if type(hash) == "number" then
+			local localHash = self:HashFlightPathRecord(originID, destID, localSamples, localN, localGen)
+			if localHash and hash == localHash then
+				if self.LogSyncFlightReceived then
+					self:LogSyncFlightReceived("p", originID, destID, #samples, false)
+				end
+				return false
+			end
+		end
+		if gen < localGen then
 			if self.LogSyncFlightReceived then
 				self:LogSyncFlightReceived("p", originID, destID, #samples, false)
 			end
 			return false
 		end
-		if #localSamples == #samples and (localN or 1) >= n then
+		if gen == localGen and n <= (localN or 1) then
 			if self.LogSyncFlightReceived then
 				self:LogSyncFlightReceived("p", originID, destID, #samples, false)
 			end
 			return false
 		end
 	end
-	self:ApplySyncedFlightPath(originID, destID, samples, n)
+	self:ApplySyncedFlightPath(originID, destID, samples, n, gen)
 	if self.LogSyncFlightReceived then
 		self:LogSyncFlightReceived("p", originID, destID, #samples, true)
 	end

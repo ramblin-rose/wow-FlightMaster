@@ -3,7 +3,6 @@ import path from "path";
 import replace from "gulp-replace";
 import touch from "gulp-touch-cmd";
 import { deleteSync } from "del";
-import { execSync } from "child_process";
 import zip from "gulp-zip";
 
 // work around to easily load json in this ES module
@@ -43,12 +42,16 @@ const TEST_EMBED = /^[ \t]*<Include file="Sync\\ConvergeTest.lua" \/>\r?\n/gm;
 
 function copyCodes(includeTest) {
   const output = path.join("build", util.name);
-  const globs = includeTest
-    ? ["src/**/*.lua", "src/**/*.xml"]
+  const globs =
+    includeTest ?
+      ["src/**/*.lua", "src/**/*.xml"]
     : ["src/**/*.lua", "src/**/*.xml", TEST_LUA_GLOB];
   const stream = src(globs, { ignoreInitial: false });
   if (!includeTest) {
-    return stream.pipe(replace(TEST_EMBED, "")).pipe(dest(output)).pipe(touch());
+    return stream
+      .pipe(replace(TEST_EMBED, ""))
+      .pipe(dest(output))
+      .pipe(touch());
   }
   return stream.pipe(dest(output)).pipe(touch());
 }
@@ -67,7 +70,7 @@ function attributions(cb) {
 //////////////////////////////////
 function assets(cb) {
   const output = path.join("build", util.name, "assets");
-  const files = ["src/assets/icon.tga", "src/assets/*.ogg", "src/assets/*.png"];
+  const files = ["src/assets/*.tga", "src/assets/*.ogg", "src/assets/*.png"];
   return src(files, { ignoreInitial: false, encoding: false })
     .pipe(dest(output))
     .pipe(touch());

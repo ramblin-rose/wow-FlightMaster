@@ -1073,6 +1073,7 @@ local options = {
 
 local dbDefaults = {
 	faction = {},
+	char = {},
 	global = {
 		showUnknownFlightMasters = false,
 		poiPinDimension = 14,
@@ -1310,7 +1311,7 @@ end
 --------------------------------
 function AddOn:SetShowSmoothRoutes(val)
 	AddOn.db.global.showSmoothRoutes = not not val
-	if AddOn.flightMasterContext and AddOn.dataProvider then
+	if AddOn.dataProvider and WorldMapFrame and WorldMapFrame:IsShown() then
 		AddOn.dataProvider:RefreshAllData()
 	end
 end

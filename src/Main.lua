@@ -102,6 +102,8 @@ function AddOn:OnShowWorldMapFrame()
 	-- continent taxi view on the next frame so it wins that reset.
 	if AddOn.flightMasterContext then
 		AddOn:RestoreTaxiContinentMap()
+	elseif UnitOnTaxi("player") then
+		AddOn:EnableDataProviderRefresh(true)
 	end
 end
 --------------------------------
@@ -139,6 +141,7 @@ function AddOn:OnHideWorldMapFrame()
 			AddOn.Timer:CancelTimer(AddOn.pendingContinentRestore)
 			AddOn.pendingContinentRestore = nil
 		end
+		AddOn:HideRouteLines()
 		if AddOn.flightMasterContext then
 			if AddOn.hooks[TaxiFrame] and AddOn.hooks[TaxiFrame].OnHide then
 				AddOn.hooks[TaxiFrame]:OnHide(TaxiFrame)
@@ -146,7 +149,6 @@ function AddOn:OnHideWorldMapFrame()
 			end
 			AddOn.flightMasterContext = nil
 			AddOn.currentTaxiNode = nil
-			AddOn:HideRouteLines()
 		end
 	end, 0)
 end

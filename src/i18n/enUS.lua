@@ -68,7 +68,7 @@ L.configShowSmoothRoutes = "Draw Actual Flight Paths"
 L.configShowSmoothRoutesDesc = "Draw recorded flight paths on the taxi map"
 L.configShareFlightData = "Share flight data"
 L.configShareFlightDataDesc =
-	"Exchange discovered flight times and routes with other Flight Master users on this realm and faction."
+	"Exchange discovered flight times and routes with other Flight Master users on this realm and faction. Sharing pauses in combat and in dungeons or raids."
 L.configShareFlightPaths = "Share flight routes"
 L.configShareFlightPathsDesc = "Include recorded map polylines when sharing. Times are still shared when this is off."
 L.oggNone = "None"

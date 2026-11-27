@@ -67,6 +67,12 @@ L.configAutoCancelShapeShift = "Annuler automatiquement la métamorphose"
 L.configArrivalSound = "Son d'arrivée"
 L.configShowSmoothRoutes = "Dessiner les trajectoires de vol réelles"
 L.configShowSmoothRoutesDesc = "Dessine les trajectoires de vol enregistrées sur la carte de vol"
+L.configShareFlightData = "Partager les données de vol"
+L.configShareFlightDataDesc =
+	"Échange les temps de vol et trajectoires découverts avec les autres utilisateurs de Flight Master sur ce royaume et cette faction. L'échange se met en pause en combat ainsi que dans les donjons et raids."
+L.configShareFlightPaths = "Partager les trajectoires de vol"
+L.configShareFlightPathsDesc =
+	"Inclut les polylignes enregistrées lors du partage. Les temps restent partagés si cette option est désactivée."
 L.oggNone = "Aucun"
 L.oggArrive = "Arrivée"
 L.oggDang = "Dang"

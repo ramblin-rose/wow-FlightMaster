@@ -67,6 +67,12 @@ L.configAutoCancelShapeShift = "변신 형상 자동 해제"
 L.configArrivalSound = "도착 소리"
 L.configShowSmoothRoutes = "실제 비행 경로 그리기"
 L.configShowSmoothRoutesDesc = "기록된 비행 경로를 비행 지도에 그립니다"
+L.configShareFlightData = "비행 데이터 공유"
+L.configShareFlightDataDesc =
+	"이 서버와 진영의 다른 Flight Master 사용자와 발견한 비행 시간과 경로를 교환합니다. 전투 중이거나 던전 또는 공격대에 있을 때는 공유가 일시 중지됩니다."
+L.configShareFlightPaths = "비행 경로 공유"
+L.configShareFlightPathsDesc =
+	"공유할 때 기록된 지도 폴리라인을 포함합니다. 이 옵션을 꺼도 시간은 계속 공유됩니다."
 L.oggNone = "없음"
 L.oggArrive = "도착"
 L.oggDang = "Dang"

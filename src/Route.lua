@@ -2,6 +2,7 @@ local AddOn = _G[select(1, ...)]
 --------------------------------
 function AddOn:InitRoute()
 	AddOn.routeLines = {}
+	AddOn.corridorLines = {}
 end
 --------------------------------
 function AddOn:GetRouteLine(lineIndex)
@@ -17,10 +18,34 @@ function AddOn:GetRouteLine(lineIndex)
 	return line
 end
 --------------------------------
+function AddOn:GetCorridorLine(lineIndex)
+	local corridorLines = AddOn.corridorLines
+	local line
+	if lineIndex > #corridorLines then
+		line = AddOn.frameRouteMap:CreateTexture(nil, "BACKGROUND")
+		-- Same file as taxi hover; Classic will not load a custom PNG, and a
+		-- newly added TGA is often invisible until a full client restart.
+		line:SetTexture("Interface\\TaxiFrame\\UI-Taxi-Line")
+		line:SetBlendMode("BLEND")
+		line:SetVertexColor(1.0, 0.9, 0.45)
+		line:SetAlpha(0.45)
+		table.insert(corridorLines, line)
+	else
+		line = corridorLines[lineIndex]
+	end
+	return line
+end
+--------------------------------
 function AddOn:HideRouteLines()
 	local routeLines = AddOn.routeLines
 	for i = 1, #routeLines do
 		AddOn:GetRouteLine(i):Hide()
+	end
+	local corridorLines = AddOn.corridorLines
+	if corridorLines then
+		for i = 1, #corridorLines do
+			AddOn:GetCorridorLine(i):Hide()
+		end
 	end
 end
 --------------------------------
@@ -54,6 +79,26 @@ local function hideUnusedRouteLines(used)
 	end
 end
 --------------------------------
+local function hideUnusedCorridorLines(used)
+	local corridorLines = AddOn.corridorLines
+	if not corridorLines then
+		return
+	end
+	for i = used + 1, #corridorLines do
+		AddOn:GetCorridorLine(i):Hide()
+	end
+end
+--------------------------------
+local function drawSmoothOriginDest(originID, destID)
+	local frame = AddOn.lineCanvas or AddOn.frameRouteMap
+	AddOn:HideRouteLines()
+	local used = 0
+	if originID and destID and AddOn.DrawSmoothFlightPath then
+		used = AddOn:DrawSmoothFlightPath(originID, destID, frame, 1) or 0
+	end
+	return used, frame
+end
+--------------------------------
 local function drawHopOrSmooth(taxiNodeIndex, routeNodeIndex, frame, startIndex)
 	if AddOn.DrawSmoothFlightPath then
 		local originID, destID = AddOn:GetHopTaxiNodeIDs(taxiNodeIndex, routeNodeIndex)
@@ -82,20 +127,39 @@ function AddOn:DrawHighlightedRoute(taxiNodeIndex)
 		return
 	end
 
-	local frame = AddOn.lineCanvas or AddOn.frameRouteMap
-	AddOn:HideRouteLines()
-	local used = 0
-	if AddOn.DrawSmoothFlightPath then
-		local originID = AddOn:GetOriginTaxiNodeID()
-		local destID = AddOn:GetTaxiNodeIDForSlot(taxiNodeIndex)
-		used = AddOn:DrawSmoothFlightPath(originID, destID, frame, 1) or 0
-	end
+	local originID = AddOn:GetOriginTaxiNodeID()
+	local destID = AddOn:GetTaxiNodeIDForSlot(taxiNodeIndex)
+	local used, frame = drawSmoothOriginDest(originID, destID)
 	if used < 1 then
 		for i = 1, numRoutes do
 			used = used + drawHopOrSmooth(taxiNodeIndex, i, frame, used + 1)
 		end
 	end
 	hideUnusedRouteLines(used)
+end
+--------------------------------
+function AddOn:DrawInFlightRoute()
+	if not AddOn:GetShowSmoothRoutes() then
+		AddOn:HideRouteLines()
+		return
+	end
+	local originID, destID = AddOn:GetActiveFlightNodeIDs()
+	if not originID or not destID then
+		AddOn:HideRouteLines()
+		return
+	end
+	local frame = AddOn.lineCanvas or AddOn.frameRouteMap
+	AddOn:HideRouteLines()
+	local used = 0
+	if AddOn.DrawCorridorFlightPath then
+		used = AddOn:DrawCorridorFlightPath(originID, destID, frame, 1) or 0
+	end
+	if used < 1 and AddOn.DrawSmoothFlightPath then
+		used = AddOn:DrawSmoothFlightPath(originID, destID, frame, 1) or 0
+		hideUnusedRouteLines(used)
+		return
+	end
+	hideUnusedCorridorLines(used)
 end
 --------------------------------
 function AddOn:DrawOneHopLines()

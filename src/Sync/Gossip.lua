@@ -59,15 +59,19 @@ local function buildRumor(self, kind, originID, destID)
 			h = self:HashFlightTimeRecord(originID, destID, seconds, n),
 		}
 	end
-	local samples, n = self:GetFlightPathMeta(originID, destID)
+	return self:BuildPathRumorMessage(originID, destID)
+end
+--------------------------------
+function AddOn:BuildPathRumorMessage(originID, destID)
+	local samples, n, gen = self:GetFlightPathMeta(originID, destID)
 	if not samples then
 		return nil
 	end
-	local inst, pts = self:QuantizePathPoints(samples)
-	if not pts then
+	local h, inst, pts = self:HashFlightPathRecord(originID, destID, samples, n, gen)
+	if not h then
 		return nil
 	end
-	return {
+	local msg = {
 		t = "R",
 		k = "p",
 		o = originID,
@@ -75,12 +79,19 @@ local function buildRumor(self, kind, originID, destID)
 		n = n,
 		i = inst,
 		p = pts,
-		h = self:HashFlightPathPoints(originID, destID, n, inst, pts),
+		h = h,
 	}
+	if gen and gen > 0 then
+		msg.g = gen
+	end
+	return msg
 end
 --------------------------------
 function AddOn:SyncGossipTick()
 	if not self:GetShareFlightData() then
+		return
+	end
+	if self.CanExchangeSyncData and not self:CanExchangeSyncData() then
 		return
 	end
 	local s = self:EnsureSyncState()

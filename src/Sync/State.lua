@@ -22,6 +22,8 @@ function AddOn:CreateSyncState()
 		timeBuckets = nil,
 		pathRoot = nil,
 		pathBuckets = nil,
+		timeKeyLists = nil,
+		pathKeyLists = nil,
 		inbound = {},
 		channelId = nil,
 		joinTimer = nil,

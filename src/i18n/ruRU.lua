@@ -67,6 +67,12 @@ L.configAutoCancelShapeShift = "Автоматически отменять см
 L.configArrivalSound = "Звук прибытия"
 L.configShowSmoothRoutes = "Отображать фактические маршруты полёта"
 L.configShowSmoothRoutesDesc = "Отображать записанные маршруты полёта на карте полётов"
+L.configShareFlightData = "Делиться данными полёта"
+L.configShareFlightDataDesc =
+	"Обменивается обнаруженными временами и маршрутами полёта с другими пользователями Flight Master на этом мире и фракции. Обмен приостанавливается в бою, а также в подземельях и рейдах."
+L.configShareFlightPaths = "Делиться маршрутами полёта"
+L.configShareFlightPathsDesc =
+	"Включает записанные полилинии карты при обмене. Времена по-прежнему передаются, если это выключено."
 L.oggNone = "Нет"
 L.oggArrive = "Прибытие"
 L.oggDang = "Dang"

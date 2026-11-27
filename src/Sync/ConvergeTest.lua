@@ -69,7 +69,7 @@ end
 local function pathPoints(n)
 	local pts = {}
 	for i = 1, n do
-		pts[i] = { x = i * 10, y = i * 20, instanceID = 530 }
+		pts[i] = { x = i * 100, y = (i % 2) * 100, instanceID = 530 }
 	end
 	return pts
 end
@@ -121,9 +121,9 @@ local function assertTimesEqual(alice, bob)
 end
 --------------------------------
 local function assertPathsEqual(alice, bob)
-	alice:ForEachFlightPath(function(o, d, samples, n)
-		local bsamples, bn = bob:GetFlightPathMeta(o, d)
-		if not bsamples or #bsamples ~= #samples or bn ~= n then
+	alice:ForEachFlightPath(function(o, d, samples, n, gen)
+		local bsamples, bn, bg = bob:GetFlightPathMeta(o, d)
+		if not bsamples or #bsamples ~= #samples or bn ~= n or (bg or 0) ~= (gen or 0) then
 			fail(string.format("path %d->%d mismatch", o, d))
 		end
 	end)
@@ -181,17 +181,131 @@ function scenarios.timeNWins()
 	end
 end
 
-function scenarios.pathLongerWins()
+function scenarios.pathNWins()
 	local alice, bob = makePeer("Alice"), makePeer("Bob")
-	alice:ApplySyncedFlightPath(NODE_A, NODE_B, pathPoints(4), 1)
-	bob:ApplySyncedFlightPath(NODE_A, NODE_B, pathPoints(8), 1)
+	alice:ApplySyncedFlightPath(NODE_A, NODE_B, pathPoints(8), 1)
+	bob:ApplySyncedFlightPath(NODE_A, NODE_B, pathPoints(4), 3)
 	meet(alice, bob)
 	return MERKLE_WAIT, function()
-		if pathLen(alice, NODE_A, NODE_B) ~= 8 then
-			fail("alice did not take longer polyline")
+		local asamples, an = alice:GetFlightPathMeta(NODE_A, NODE_B)
+		if not asamples or #asamples ~= 4 or an ~= 3 then
+			fail("alice did not take higher-n path")
 		end
-		if pathLen(bob, NODE_A, NODE_B) ~= 8 then
-			fail("bob lost longer polyline")
+		local bsamples, bn = bob:GetFlightPathMeta(NODE_A, NODE_B)
+		if not bsamples or #bsamples ~= 4 or bn ~= 3 then
+			fail("bob lost higher-n path")
+		end
+	end
+end
+
+function scenarios.pathMergeGen()
+	local alice = makePeer("Alice")
+	local fine = pathPoints(4)
+	local coarse = pathPoints(8)
+	local inst, pts = alice:QuantizePathPoints(fine)
+	if not pts then
+		fail("quantize fine path")
+	end
+	local h0 = alice:HashFlightPathPoints(NODE_A, NODE_B, 1, inst, pts)
+	local h0b = alice:HashFlightPathPoints(NODE_A, NODE_B, 1, inst, pts, 0)
+	local h1 = alice:HashFlightPathPoints(NODE_A, NODE_B, 1, inst, pts, 1)
+	if h0 ~= h0b then
+		fail("gen 0 hash must match omitted generation")
+	end
+	if not h1 or h1 == h0 then
+		fail("generation must be in the path hash")
+	end
+
+	alice:ApplySyncedFlightPath(NODE_A, NODE_B, fine, 1, 0)
+	local rumor0 = alice:BuildPathRumorMessage(NODE_A, NODE_B)
+	if not rumor0 or rumor0.g ~= nil then
+		fail("gen 0 rumor must omit g")
+	end
+
+	alice:SetFlightPath(NODE_A, NODE_B, fine)
+	local _, localN, localG = alice:GetFlightPathMeta(NODE_A, NODE_B)
+	if localG ~= 1 then
+		fail(string.format("SetFlightPath must stamp generation 1, got %s", tostring(localG)))
+	end
+	local rumor1 = alice:BuildPathRumorMessage(NODE_A, NODE_B)
+	if not rumor1 or rumor1.g ~= 1 then
+		fail("local flight rumor must include g")
+	end
+
+	alice:ApplySyncedFlightPath(NODE_A, NODE_B, fine, 1, 1)
+	if alice:MergeRemoteFlightPath(NODE_A, NODE_B, 99, inst, pts, nil, nil) then
+		fail("gen 0 high-n replaced gen 1")
+	end
+	_, localN, localG = alice:GetFlightPathMeta(NODE_A, NODE_B)
+	if localN ~= 1 or localG ~= 1 then
+		fail("gen 1 path changed by older rumor")
+	end
+
+	alice:ApplySyncedFlightPath(NODE_A, NODE_B, coarse, 50, 0)
+	if not alice:MergeRemoteFlightPath(NODE_A, NODE_B, 1, inst, pts, nil, 1) then
+		fail("gen 1 rumor did not replace high-n gen 0")
+	end
+	_, localN, localG = alice:GetFlightPathMeta(NODE_A, NODE_B)
+	if localN ~= 1 or localG ~= 1 then
+		fail("expected gen 1 n=1 after merge")
+	end
+
+	alice:ApplySyncedFlightPath(NODE_A, NODE_B, fine, 1, 1)
+	local instCoarse, ptsCoarse = alice:QuantizePathPoints(coarse)
+	if not alice:MergeRemoteFlightPath(NODE_A, NODE_B, 3, instCoarse, ptsCoarse, nil, 1) then
+		fail("same-gen higher n should win")
+	end
+	_, localN, localG = alice:GetFlightPathMeta(NODE_A, NODE_B)
+	if localN ~= 3 or localG ~= 1 then
+		fail("same-gen n-wins failed")
+	end
+	if alice:MergeRemoteFlightPath(NODE_A, NODE_B, 2, inst, pts, nil, 1) then
+		fail("same-gen lower n replaced local")
+	end
+
+	local tAlice = makePeer("TAlice")
+	tAlice:ApplySyncedFlightTime(NODE_A, NODE_B, 100, 3)
+	if tAlice:MergeRemoteFlightTime(NODE_A, NODE_B, 90, 1) then
+		fail("times must stay n-wins")
+	end
+	local seconds, tn = tAlice:GetFlightTimeMeta(NODE_A, NODE_B)
+	if seconds ~= 100 or tn ~= 3 then
+		fail("time n-wins changed")
+	end
+
+	return 0.1, function() end
+end
+
+function scenarios.pathGenWins()
+	local alice, bob = makePeer("Alice"), makePeer("Bob")
+	alice:ApplySyncedFlightPath(NODE_A, NODE_B, pathPoints(8), 5, 0)
+	bob:ApplySyncedFlightPath(NODE_A, NODE_B, pathPoints(4), 1, 1)
+	meet(alice, bob)
+	return MERKLE_WAIT, function()
+		local asamples, an, ag = alice:GetFlightPathMeta(NODE_A, NODE_B)
+		if not asamples or #asamples ~= 4 or an ~= 1 or ag ~= 1 then
+			fail(string.format("alice expected gen1 n=1 4pts got n=%s g=%s len=%s", tostring(an), tostring(ag), asamples and #asamples))
+		end
+		local bsamples, bn, bg = bob:GetFlightPathMeta(NODE_A, NODE_B)
+		if not bsamples or #bsamples ~= 4 or bn ~= 1 or bg ~= 1 then
+			fail("bob lost higher-generation path")
+		end
+	end
+end
+
+function scenarios.pathGenHolds()
+	local alice, bob = makePeer("Alice"), makePeer("Bob")
+	alice:ApplySyncedFlightPath(NODE_A, NODE_B, pathPoints(4), 1, 1)
+	bob:ApplySyncedFlightPath(NODE_A, NODE_B, pathPoints(8), 9, 0)
+	meet(alice, bob)
+	return MERKLE_WAIT, function()
+		local asamples, an, ag = alice:GetFlightPathMeta(NODE_A, NODE_B)
+		if not asamples or #asamples ~= 4 or an ~= 1 or ag ~= 1 then
+			fail("alice gen1 path overwritten")
+		end
+		local bsamples, bn, bg = bob:GetFlightPathMeta(NODE_A, NODE_B)
+		if not bsamples or #bsamples ~= 4 or bn ~= 1 or bg ~= 1 then
+			fail("bob did not take gen1 path")
 		end
 	end
 end
@@ -241,15 +355,37 @@ function scenarios.rumor()
 		end
 	end
 end
+
+function scenarios.pathRumorGen()
+	local alice, bob = makePeer("Alice"), makePeer("Bob")
+	alice:StartFlightSync()
+	bob:StartFlightSync()
+	bob:ApplySyncedFlightPath(NODE_A, NODE_B, pathPoints(8), 9, 0)
+	alice:SetFlightPath(NODE_A, NODE_B, pathPoints(4))
+	return RUMOR_WAIT, function()
+		local bsamples, bn, bg = bob:GetFlightPathMeta(NODE_A, NODE_B)
+		if not bsamples or bn ~= 1 or bg ~= 1 then
+			fail(string.format("bob expected gen1 rumor over high-n gen0 got n=%s g=%s", tostring(bn), tostring(bg)))
+		end
+		local asamples, an, ag = alice:GetFlightPathMeta(NODE_A, NODE_B)
+		if not asamples or an ~= 1 or ag ~= 1 then
+			fail("alice gen1 recording changed")
+		end
+	end
+end
 --------------------------------
 local ORDER = {
 	{ "catch-up", scenarios.catchUp },
 	{ "union", scenarios.union },
 	{ "time-n-wins", scenarios.timeNWins },
-	{ "path-longer-wins", scenarios.pathLongerWins },
+	{ "path-n-wins", scenarios.pathNWins },
+	{ "path-merge-gen", scenarios.pathMergeGen },
+	{ "path-gen-wins", scenarios.pathGenWins },
+	{ "path-gen-holds", scenarios.pathGenHolds },
 	{ "share-paths-off", scenarios.sharePathsOff },
 	{ "era-mismatch", scenarios.eraMismatch },
 	{ "rumor", scenarios.rumor },
+	{ "path-rumor-gen", scenarios.pathRumorGen },
 }
 --------------------------------
 local function restoreLive()

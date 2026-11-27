@@ -21,6 +21,7 @@
   <Include file="Frame.lua" />
   <Include file="Hook.lua" />
   <Include file="Map.lua" />
+  <Include file="PathSimplify.lua" />
   <Include file="Message.lua" />
   <Include file="Route.lua" />  
   <Include file="TaxiLog.lua" />
