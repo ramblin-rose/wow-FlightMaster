@@ -592,7 +592,7 @@ function AddOn:LayoutFlightTimerBar()
 	local soundBtn = flightTimerSoundButton
 	local earlyY = 0
 	if earlyBtn and earlyBtn:IsShown() and soundBtn and soundBtn:IsShown() then
-		earlyY = (soundBtn:GetHeight() - earlyBtn:GetHeight()) / 2
+		earlyY = ((soundBtn:GetHeight() - earlyBtn:GetHeight()) / 2)
 	end
 	if earlyBtn and earlyBtn:IsShown() then
 		earlyBtn:ClearAllPoints()
@@ -922,9 +922,7 @@ function AddOn:ShowFlightCancelledMessage()
 end
 --------------------------------
 function AddOn:HideFlightTimerBar()
-	local cancelled = flightTimerState
-		and flightTimerState.earlyLandingRequested
-		and not flightTimerState.preview
+	local cancelled = flightTimerState and flightTimerState.earlyLandingRequested and not flightTimerState.preview
 	if flightTimerFrame then
 		flightTimerFrame:StopMovingOrSizing()
 		flightTimerFrame:SetAlpha(1)
@@ -1337,12 +1335,7 @@ function AddOn:RefreshFlightTimerBarPreview()
 		AddOn:UpdateFlightTimerMover()
 		return
 	end
-	if
-		flightTimerState
-		and flightTimerState.preview
-		and flightTimerFrame
-		and flightTimerFrame:IsShown()
-	then
+	if flightTimerState and flightTimerState.preview and flightTimerFrame and flightTimerFrame:IsShown() then
 		AddOn:ApplyFlightTimerBarStyle(1 - PREVIEW_ELAPSED / PREVIEW_DURATION)
 		AddOn:UpdateFlightTimerBar(0)
 		AddOn:UpdateFlightTimerMover()

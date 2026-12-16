@@ -848,7 +848,7 @@ local options = {
 							name = L.configFlightTimerBarResetPosition,
 							desc = L.configFlightTimerBarResetPositionDesc,
 							type = "execute",
-							width = 1.15,
+							--width = 1.15,
 							disabled = function()
 								if not AddOn:GetEnabled() or not AddOn:GetShowFlightTimes() then
 									return true

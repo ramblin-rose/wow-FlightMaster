@@ -97,7 +97,7 @@ L.flightDataViewPath = "Percorso"
 
 -- stylua: ignore start
 L.configAutoCancelShapeShiftDesc = [[
-Annulla automaticamente la mutaforma di un druido o di uno sciamano quando si seleziona una destinazione di volo.
+Annulla automaticamente la mutaforma quando si seleziona una destinazione di volo.
 
 Questo comportamento non si applica in combattimento.]]
 -- stylua: ignore end

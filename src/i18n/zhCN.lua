@@ -97,7 +97,7 @@ L.flightDataViewPath = "路径"
 
 -- stylua: ignore start
 L.configAutoCancelShapeShiftDesc = [[
-选择飞行目的地时，自动取消德鲁伊或萨满祭司的变形形态。
+选择飞行目的地时，自动取消变形形态。
 
 战斗中不会生效。]]
 -- stylua: ignore end

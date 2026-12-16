@@ -97,7 +97,7 @@ L.flightDataViewPath = "Pfad"
 
 -- stylua: ignore start
 L.configAutoCancelShapeShiftDesc = [[
-Hebt die Gestaltwandelform von Druiden oder Schamanen automatisch auf, wenn ein Flugziel ausgewählt wird.
+Hebt die Gestaltwandelform automatisch auf, wenn ein Flugziel ausgewählt wird.
 
 Dieses Verhalten greift nicht im Kampf.]]
 -- stylua: ignore end

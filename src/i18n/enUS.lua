@@ -43,7 +43,7 @@ L.configFlightTimerBarDefaults = "Default Appearance"
 L.configFlightTimerBarDefaultsDesc = "Restore the original timer bar appearance"
 L.configFlightTimerBarResetAppearance = "Reset"
 L.configFlightTimerBarResetAppearanceDesc = "Restore appearance to the values from when options were opened"
-L.configFlightTimerBarResetPosition = "Default Position"
+L.configFlightTimerBarResetPosition = "Default"
 L.configFlightTimerBarResetPositionDesc = "Return the timer bar to its original screen position"
 L.configFlightTimerBarMoveGroup = "Move"
 L.configFlightTimerBarMove = "Move"
@@ -107,9 +107,9 @@ L.flightDataViewPath = "Path"
 
 -- stylua: ignore start
 L.configAutoCancelShapeShiftDesc = [[
-Automatically cancels a Druid or Shaman shapeshift form when selecting a flight destination.
+Automatically cancels shapeshift form when selecting a flight destination.
 
-This behavior will not apply if in combat.]]
+This behavior does not apply in combat.]]
 -- stylua: ignore end
 L.compatQuestieFlightMaster =
 	"Questie's 'Flight Master' icon option is enabled, which may diminish your experience with this addon."

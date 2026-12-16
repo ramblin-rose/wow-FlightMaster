@@ -97,7 +97,7 @@ L.flightDataViewPath = "경로"
 
 -- stylua: ignore start
 L.configAutoCancelShapeShiftDesc = [[
-비행 목적지를 선택할 때 드루이드 또는 주술사의 변신 형상을 자동으로 해제합니다.
+비행 목적지를 선택할 때 변신 형상을 자동으로 해제합니다.
 
 전투 중에는 적용되지 않습니다.]]
 -- stylua: ignore end

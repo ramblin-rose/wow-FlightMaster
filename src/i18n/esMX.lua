@@ -97,7 +97,7 @@ L.flightDataViewPath = "Ruta"
 
 -- stylua: ignore start
 L.configAutoCancelShapeShiftDesc = [[
-Cancela automáticamente la forma de druida o chamán al seleccionar un destino de vuelo.
+Cancela automáticamente el cambio de forma al seleccionar un destino de vuelo.
 
 Este comportamiento no aplica si estás en combate.]]
 -- stylua: ignore end

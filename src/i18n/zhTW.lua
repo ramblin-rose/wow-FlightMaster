@@ -97,7 +97,7 @@ L.flightDataViewPath = "路徑"
 
 -- stylua: ignore start
 L.configAutoCancelShapeShiftDesc = [[
-選擇飛行目的地時，自動取消德魯伊或薩滿的變形形態。
+選擇飛行目的地時，自動取消變形形態。
 
 戰鬥中不會生效。]]
 -- stylua: ignore end

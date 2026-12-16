@@ -42,5 +42,5 @@
   <Include file="SmoothRoute.lua" />
   <Include file="TaxiTimer.lua" />
   <Include file="Compatibility.lua" />
-    <Include file="FlightMasterPointPinTemplate.xml" />  
+  <Include file="FlightMasterPointPinTemplate.xml" />  
 </Ui>
