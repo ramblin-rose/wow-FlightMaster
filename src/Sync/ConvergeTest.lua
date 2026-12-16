@@ -31,8 +31,7 @@ local function makePeer(name)
 	peer.db = {
 		faction = {},
 		global = {
-			shareFlightData = true,
-			shareFlightPaths = true,
+			dataSharing = true,
 		},
 	}
 	peer.L = AddOn.L
@@ -310,18 +309,21 @@ function scenarios.pathGenHolds()
 	end
 end
 
-function scenarios.sharePathsOff()
+function scenarios.shareOff()
 	local alice, bob = makePeer("Alice"), makePeer("Bob")
-	bob.db.global.shareFlightPaths = false
+	bob.db.global.dataSharing = false
 	alice:SetFlightTime(NODE_A, NODE_B, 50)
 	alice:SetFlightPath(NODE_A, NODE_B, pathPoints(4))
 	meet(alice, bob)
 	return MERKLE_WAIT, function()
-		if timeOf(bob, NODE_A, NODE_B) ~= 50 then
-			fail("bob did not take time")
+		if timeOf(bob, NODE_A, NODE_B) then
+			fail("bob took time with sharing off")
 		end
 		if pathLen(bob, NODE_A, NODE_B) ~= 0 then
 			fail("bob stored a path with sharing off")
+		end
+		if timeOf(alice, NODE_A, NODE_B) ~= 50 then
+			fail("alice time changed")
 		end
 		if pathLen(alice, NODE_A, NODE_B) ~= 4 then
 			fail("alice path changed")
@@ -382,7 +384,7 @@ local ORDER = {
 	{ "path-merge-gen", scenarios.pathMergeGen },
 	{ "path-gen-wins", scenarios.pathGenWins },
 	{ "path-gen-holds", scenarios.pathGenHolds },
-	{ "share-paths-off", scenarios.sharePathsOff },
+	{ "share-off", scenarios.shareOff },
 	{ "era-mismatch", scenarios.eraMismatch },
 	{ "rumor", scenarios.rumor },
 	{ "path-rumor-gen", scenarios.pathRumorGen },
@@ -391,7 +393,7 @@ local ORDER = {
 local function restoreLive()
 	clearBus()
 	running = false
-	if AddOn.GetShareFlightData and AddOn:GetShareFlightData() then
+	if AddOn.GetDataSharing and AddOn:GetDataSharing() then
 		AddOn:StartFlightSync()
 	end
 end

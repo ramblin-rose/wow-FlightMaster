@@ -41,6 +41,30 @@ function AddOn:LogSyncFlightReceived(kind, originID, destID, detail, stored)
 	end
 end
 --------------------------------
+function AddOn:LogOutgoingSyncMessage(msg)
+	if not syncInfoEnabled or type(msg) ~= "table" then
+		return
+	end
+	if msg.t == "R" then
+		if msg.k == "p" then
+			local n = type(msg.p) == "table" and #msg.p or 0
+			AddOn:Print(string.format(AddOn.L.syncInfoPathSent, msg.o, msg.d, n))
+		else
+			AddOn:Print(string.format(AddOn.L.syncInfoTimeSent, msg.o, msg.d, msg.s or 0))
+		end
+		return
+	end
+	if msg.t ~= "A" or type(msg.recs) ~= "table" then
+		return
+	end
+	for i = 1, #msg.recs do
+		local r = msg.recs[i]
+		if type(r) == "table" then
+			AddOn:Print(string.format(AddOn.L.syncInfoTimeSent, r.o, r.d, r.s or 0))
+		end
+	end
+end
+--------------------------------
 local function timerLib(self)
 	return self.Timer or AddOn.Timer
 end
@@ -68,43 +92,20 @@ function AddOn:CanExchangeSyncData()
 end
 --------------------------------
 local function notePeer(self, sender)
-	if type(sender) ~= "string" or sender == "" then
+	local isNew = self:TouchSyncPeer(sender)
+	if isNew == nil then
 		return
 	end
 	local s = self:EnsureSyncState()
-	local isNew = s.peers[sender] == nil
-	s.peers[sender] = GetTime()
-	if isNew and not s.peerDigestPending[sender] then
-		s.peerDigestPending[sender] = true
+	if isNew and not self:IsSyncPeerDigestPending(sender) then
+		self:MarkSyncPeerDigestPending(sender)
 		timerLib(self):ScheduleTimer(function()
-			s.peerDigestPending[sender] = nil
-			if s.started and self:GetShareFlightData() then
+			self:ClearSyncPeerDigestPending(sender)
+			if s.started and self:GetDataSharing() then
 				self:WhisperSyncDigests(sender)
 			end
 		end, math.random(PEER_DIGEST_DELAY_MIN, PEER_DIGEST_DELAY_MAX))
 	end
-end
---------------------------------
-local function peerCount(self)
-	local n = 0
-	for _ in pairs(self:EnsureSyncState().peers) do
-		n = n + 1
-	end
-	return n
-end
---------------------------------
-local function randomRecentPeer(self)
-	local now = GetTime()
-	local list = {}
-	for name, seen in pairs(self:EnsureSyncState().peers) do
-		if now - seen <= PEER_TTL then
-			list[#list + 1] = name
-		end
-	end
-	if #list < 1 then
-		return nil
-	end
-	return list[math.random(1, #list)]
 end
 --------------------------------
 local function pumpReplyQueue(self)
@@ -218,7 +219,7 @@ end
 --------------------------------
 function AddOn:AnnounceSyncPresence()
 	local s = self:EnsureSyncState()
-	if not s.started or not self:GetShareFlightData() then
+	if not s.started or not self:GetDataSharing() then
 		return
 	end
 	if not self:CanExchangeSyncData() then
@@ -229,21 +230,19 @@ end
 --------------------------------
 function AddOn:WhisperSyncDigests(target)
 	local s = self:EnsureSyncState()
-	if not s.started or not self:GetShareFlightData() or type(target) ~= "string" then
+	if not s.started or not self:GetDataSharing() or type(target) ~= "string" then
 		return
 	end
 	if not self:CanExchangeSyncData() then
 		return
 	end
 	self:WhisperSyncMessage(self:BuildTimeDigestMessage(), target, 1)
-	if self:GetShareFlightPaths() then
-		self:WhisperSyncMessage(self:BuildPathDigestMessage(), target, 1)
-	end
+	self:WhisperSyncMessage(self:BuildPathDigestMessage(), target, 1)
 	s.lastDigestWhisper = GetTime()
 end
 --------------------------------
 function AddOn:WhisperSyncDigestsToRandomPeer()
-	local peer = randomRecentPeer(self)
+	local peer = self:RandomRecentSyncPeer(PEER_TTL)
 	if peer then
 		self:WhisperSyncDigests(peer)
 		return true
@@ -263,7 +262,7 @@ local function schedulePeriodicAntiEntropy(self)
 	end
 	s.periodicTimer = timerLib(self):ScheduleTimer(function()
 		s.periodicTimer = nil
-		if s.started and self:GetShareFlightData() then
+		if s.started and self:GetDataSharing() then
 			if self:CanExchangeSyncData() then
 				self:WhisperSyncDigestsToRandomPeer()
 			end
@@ -280,7 +279,7 @@ local function handleRumor(self, msg)
 			self:InfectFlightRumor("t", msg.o, msg.d)
 		end
 	elseif msg.k == "p" then
-		if not self:GetShareFlightPaths() then
+		if not self:GetDataSharing() then
 			return
 		end
 		applied = self:MergeRemoteFlightPath(msg.o, msg.d, msg.n, msg.i, msg.p, msg.h, msg.g)
@@ -297,7 +296,7 @@ local function handleRumor(self, msg)
 end
 --------------------------------
 local function handleDigest(self, msg, sender)
-	if msg.k == "p" and not self:GetShareFlightPaths() then
+	if msg.k == "p" and not self:GetDataSharing() then
 		return
 	end
 	local localRoot, localBuckets
@@ -343,7 +342,7 @@ local function handleBucketQuery(self, msg, sender)
 	end
 	local n = math.min(#indices, MAX_IN_INDICES)
 	if msg.k == "p" then
-		if not self:GetShareFlightPaths() then
+		if not self:GetDataSharing() then
 			return
 		end
 		for i = 1, n do
@@ -392,7 +391,7 @@ local function handleTimeBatch(self, msg)
 end
 --------------------------------
 local function handlePathKeys(self, msg, sender)
-	if not self:GetShareFlightPaths() then
+	if not self:GetDataSharing() then
 		return
 	end
 	local entries = msg.e
@@ -424,7 +423,7 @@ local function handlePathKeys(self, msg, sender)
 end
 --------------------------------
 local function handleGetPath(self, msg, sender)
-	if not self:GetShareFlightPaths() then
+	if not self:GetDataSharing() then
 		return
 	end
 	local entries = msg.e
@@ -479,7 +478,7 @@ end
 function AddOn:OnLocalFlightObservation(kind, originID, destID)
 	self:InvalidateSyncMerkle()
 	local s = self:EnsureSyncState()
-	if not s.started or not self:GetShareFlightData() then
+	if not s.started or not self:GetDataSharing() then
 		return
 	end
 	self:InfectFlightRumor(kind, originID, destID)
@@ -491,7 +490,7 @@ function AddOn:NotifySyncTaxiMapOpened()
 		self:StartFlightSync()
 	end
 	s = self:EnsureSyncState()
-	if not s.started or not self:GetShareFlightData() then
+	if not s.started or not self:GetDataSharing() then
 		return
 	end
 	if not self:CanExchangeSyncData() then
@@ -509,7 +508,7 @@ function AddOn:OnSyncContextChanged()
 		return
 	end
 	local s = self:EnsureSyncState()
-	if not s.started or not self:GetShareFlightData() then
+	if not s.started or not self:GetDataSharing() then
 		return
 	end
 	pumpReplyQueue(self)
@@ -533,13 +532,12 @@ function AddOn:PrintSyncStatus()
 	local channel = self:GetSyncChannelId() or 0
 	self:Print(
 		string.format(
-			"sync share=%s paths=%s era=%s faction=%s channel=%s peers=%d rumors=%d timeRoot=%s pathRoot=%s mismatch=%s lastRumor=%s",
-			tostring(not not self:GetShareFlightData()),
-			tostring(not not self:GetShareFlightPaths()),
+			"sync share=%s era=%s faction=%s channel=%s peers=%d rumors=%d timeRoot=%s pathRoot=%s mismatch=%s lastRumor=%s",
+			tostring(not not self:GetDataSharing()),
 			tostring(self:GetClientFamily()),
 			tostring(self:GetSyncFaction() or "-"),
 			tostring(channel),
-			peerCount(self),
+			self:CountSyncPeers(),
 			self:GetSyncRumorCount(),
 			tostring(root or "-"),
 			tostring(pathRoot or "-"),
@@ -547,7 +545,7 @@ function AddOn:PrintSyncStatus()
 			s.lastRumorKind and (s.lastRumorKind .. "@" .. math.floor(GetTime() - (s.lastRumorAt or 0)) .. "s") or "-"
 		)
 	)
-	if s.started and self:GetShareFlightData() then
+	if s.started and self:GetDataSharing() then
 		self:AnnounceSyncPresence()
 	end
 end
@@ -557,7 +555,7 @@ function AddOn:StartFlightSync()
 	if s.started then
 		return
 	end
-	if not self:GetShareFlightData() then
+	if not self:GetDataSharing() then
 		return
 	end
 	if not self:GetSyncFaction() then
@@ -589,8 +587,8 @@ function AddOn:StopFlightSync()
 		timerLib(self):CancelTimer(s.periodicTimer)
 		s.periodicTimer = nil
 	end
-	wipe(s.peers)
-	wipe(s.peerDigestPending)
+	self:WipeSyncPeers()
+	self:WipeSyncPeerDigestPending()
 	wipe(s.timeReplyQueue)
 	wipe(s.pathReplyQueue)
 	s.replyBusy = false

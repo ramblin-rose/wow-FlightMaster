@@ -7,7 +7,14 @@ local BAR_BORDER = 5
 local NAME_HEIGHT = 20
 local EDGE_SIZE = 16
 local HEADER_OVERLAP = 4
+local HEADER_BOTTOM_REVEAL = BAR_BORDER
 local FILL_SMOOTHING = 12
+local LEARNING_FADE_DELAY = 3
+local LEARNING_FADE_DURATION = 3
+local BRAND_LOGO_SIZE = 32
+local BRAND_LOGO_GAP = 2.5
+local BRAND_LOGO_FADE_DURATION = 3
+local BRAND_LOGO_TEXTURE = "Interface\\AddOns\\FlightMaster\\assets\\icon.tga"
 local BAR_STRATA = "MEDIUM"
 local MOVE_STRATA = "TOOLTIP"
 local SIDE_ICON_GAP = 4
@@ -23,20 +30,51 @@ local BACKDROP = {
 local SOUND_ON_TEXTURE = "Interface\\Common\\VoiceChat-On"
 local SOUND_OFF_TEXTURE = "Interface\\Common\\VoiceChat-Muted"
 --------------------------------
+local flightTimerState
+local flightTimerMoving
+local flightTimerFrame
+local flightTimerHeaderClip
+local flightTimerHeader
+local flightTimerBarFrame
+local flightTimerBar
+local flightTimerFill
+local flightTimerLogo
+local flightTimerMover
+local flightTimerEarlyLandingButton
+local flightTimerSoundButton
+local flightTimerHeaderBottomReveal = 0
+local flightTimerBarPositionSnapshot
+local flightTimerBarPositionAtMoveStart
+local flightTimerLiveSnapshot
+local flightCancelledFloater
+--------------------------------
 local function isFlightTimerBarEnabled()
 	return AddOn:GetEnabled() and AddOn:GetShowFlightTimes()
+end
+--------------------------------
+function AddOn:IsFlightTimerMoving()
+	return not not flightTimerMoving
+end
+--------------------------------
+function AddOn:IsFlightTimerInRealFlight()
+	return flightTimerState ~= nil and not flightTimerState.preview
+end
+--------------------------------
+function AddOn:StopFlightTimerBarMove()
+	flightTimerMoving = false
+	AddOn:UpdateFlightTimerMover()
 end
 --------------------------------
 local vehicleLeaveButtonHooked
 
 local function shouldHideStockVehicleLeaveButton()
-	local hops = AddOn.flightTimerState and tonumber(AddOn.flightTimerState.numHops)
-	return AddOn.flightTimerState
-		and not AddOn.flightTimerState.preview
+	local hops = flightTimerState and tonumber(flightTimerState.numHops)
+	return flightTimerState
+		and not flightTimerState.preview
 		and hops
 		and hops > 1
-		and AddOn.flightTimerFrame
-		and AddOn.flightTimerFrame:IsShown()
+		and flightTimerFrame
+		and flightTimerFrame:IsShown()
 end
 --------------------------------
 local function hideStockVehicleLeaveButton()
@@ -162,9 +200,9 @@ local function remainingFillColor(pct)
 end
 --------------------------------
 function AddOn:ApplyFlightTimerBarStyle(remainingPct)
-	local fill = AddOn.flightTimerFill
-	local barFrame = AddOn.flightTimerBarFrame
-	local header = AddOn.flightTimerHeader
+	local fill = flightTimerFill
+	local barFrame = flightTimerBarFrame
+	local header = flightTimerHeader
 	if not fill or not barFrame then
 		return
 	end
@@ -197,14 +235,14 @@ function AddOn:ApplyFlightTimerBarStyle(remainingPct)
 		local c = style.timeText
 		barFrame.timeText:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 	end
-	if AddOn.flightTimerState and AddOn.flightTimerState.preview then
-		AddOn.flightTimerState.arrivalLabel = nil
+	if flightTimerState and flightTimerState.preview then
+		flightTimerState.arrivalLabel = nil
 		AddOn:UpdateFlightTimerBar(0)
 	end
 end
 --------------------------------
 function AddOn:SaveFlightTimerBarPosition()
-	local frame = AddOn.flightTimerFrame
+	local frame = flightTimerFrame
 	if not frame or not AddOn.db then
 		return
 	end
@@ -229,7 +267,7 @@ local function scaledCentersNear(x1, y1, x2, y2)
 end
 --------------------------------
 function AddOn:GetFlightTimerBarScaledCenter()
-	local frame = AddOn.flightTimerFrame
+	local frame = flightTimerFrame
 	if frame then
 		local x, y = frame:GetCenter()
 		if x and y then
@@ -288,10 +326,10 @@ function AddOn:IsFlightTimerBarHorizontallyCentered()
 end
 --------------------------------
 function AddOn:CenterFlightTimerBarHorizontally()
-	if not AddOn.flightTimerFrame or not AddOn.flightTimerFrame:IsShown() then
+	if not flightTimerFrame or not flightTimerFrame:IsShown() then
 		AddOn:RefreshFlightTimerBarPreview()
 	end
-	local frame = AddOn.flightTimerFrame
+	local frame = flightTimerFrame
 	if not frame then
 		return
 	end
@@ -307,7 +345,7 @@ function AddOn:CenterFlightTimerBarHorizontally()
 end
 --------------------------------
 function AddOn:IsFlightTimerBarAtOptionsOpenPosition()
-	local snap = AddOn.flightTimerBarPositionSnapshot
+	local snap = flightTimerBarPositionSnapshot
 	if snap == nil then
 		return true
 	end
@@ -323,7 +361,7 @@ function AddOn:IsFlightTimerBarAtOptionsOpenPosition()
 end
 --------------------------------
 function AddOn:ResetFlightTimerBarPosition()
-	AddOn.flightTimerMoving = false
+	flightTimerMoving = false
 	if AddOn.db and AddOn.db.global then
 		AddOn.db.global.flightTimerBarPosition = nil
 	end
@@ -333,7 +371,7 @@ function AddOn:ResetFlightTimerBarPosition()
 end
 --------------------------------
 function AddOn:PositionFlightTimerBar()
-	local frame = AddOn.flightTimerFrame
+	local frame = flightTimerFrame
 	if not frame then
 		return
 	end
@@ -374,9 +412,9 @@ local function addMoverCorner(parent, anchor)
 end
 --------------------------------
 function AddOn:EnsureFlightTimerMover()
-	local frame = AddOn.flightTimerFrame
-	if not frame or AddOn.flightTimerMover then
-		return AddOn.flightTimerMover
+	local frame = flightTimerFrame
+	if not frame or flightTimerMover then
+		return flightTimerMover
 	end
 	local template = BackdropTemplateMixin and "BackdropTemplate" or nil
 	local overlay = CreateFrame("Frame", nil, frame, template)
@@ -408,7 +446,7 @@ function AddOn:EnsureFlightTimerMover()
 	overlay.label = label
 
 	overlay:SetScript("OnDragStart", function()
-		if not AddOn.flightTimerMoving then
+		if not flightTimerMoving then
 			return
 		end
 		frame:StartMoving()
@@ -433,17 +471,17 @@ function AddOn:EnsureFlightTimerMover()
 	end)
 
 	frame:SetMovable(true)
-	AddOn.flightTimerMover = overlay
+	flightTimerMover = overlay
 	return overlay
 end
 --------------------------------
 function AddOn:UpdateFlightTimerMover()
 	local overlay = AddOn:EnsureFlightTimerMover()
-	local frame = AddOn.flightTimerFrame
+	local frame = flightTimerFrame
 	if not overlay or not frame then
 		return
 	end
-	local canMove = AddOn.flightTimerMoving
+	local canMove = flightTimerMoving
 		and AddOn:IsFlightTimerOptionsOpen()
 		and isFlightTimerBarEnabled()
 		and frame:IsShown()
@@ -466,31 +504,31 @@ function AddOn:BeginFlightTimerBarMove()
 	if not isFlightTimerBarEnabled() or not AddOn:IsFlightTimerOptionsOpen() then
 		return
 	end
-	if not AddOn.flightTimerFrame or not AddOn.flightTimerFrame:IsShown() then
+	if not flightTimerFrame or not flightTimerFrame:IsShown() then
 		AddOn:RefreshFlightTimerBarPreview()
 	end
-	if not AddOn.flightTimerFrame or not AddOn.flightTimerFrame:IsShown() then
+	if not flightTimerFrame or not flightTimerFrame:IsShown() then
 		return
 	end
 	if AddOn:IsFlightTimerBarAtDefaultPosition() then
-		AddOn.flightTimerBarPositionAtMoveStart = false
+		flightTimerBarPositionAtMoveStart = false
 	else
 		local x, y = AddOn:GetFlightTimerBarScaledCenter()
 		if x and y then
-			AddOn.flightTimerBarPositionAtMoveStart = { x = x, y = y }
+			flightTimerBarPositionAtMoveStart = { x = x, y = y }
 		else
-			AddOn.flightTimerBarPositionAtMoveStart = false
+			flightTimerBarPositionAtMoveStart = false
 		end
 	end
-	AddOn.flightTimerMoving = true
+	flightTimerMoving = true
 	AddOn:UpdateFlightTimerMover()
 	LibStub("AceConfigRegistry-3.0"):NotifyChange(AddOn.name)
 end
 --------------------------------
 function AddOn:CancelFlightTimerBarMove()
-	AddOn.flightTimerMoving = false
-	local snap = AddOn.flightTimerBarPositionAtMoveStart
-	AddOn.flightTimerBarPositionAtMoveStart = nil
+	flightTimerMoving = false
+	local snap = flightTimerBarPositionAtMoveStart
+	flightTimerBarPositionAtMoveStart = nil
 	if AddOn.db and AddOn.db.global then
 		if snap == false then
 			AddOn.db.global.flightTimerBarPosition = nil
@@ -504,19 +542,19 @@ function AddOn:CancelFlightTimerBarMove()
 end
 --------------------------------
 function AddOn:CaptureFlightTimerBarPositionSnapshot()
-	if AddOn.flightTimerBarPositionSnapshot ~= nil then
+	if flightTimerBarPositionSnapshot ~= nil then
 		return
 	end
 	local pos = AddOn.db and AddOn.db.global and AddOn.db.global.flightTimerBarPosition
 	if pos and pos.x and pos.y then
-		AddOn.flightTimerBarPositionSnapshot = { x = pos.x, y = pos.y }
+		flightTimerBarPositionSnapshot = { x = pos.x, y = pos.y }
 	else
-		AddOn.flightTimerBarPositionSnapshot = false
+		flightTimerBarPositionSnapshot = false
 	end
 end
 --------------------------------
 function AddOn:RevertFlightTimerBarPosition()
-	local snap = AddOn.flightTimerBarPositionSnapshot
+	local snap = flightTimerBarPositionSnapshot
 	if AddOn.db and AddOn.db.global then
 		if snap == false then
 			AddOn.db.global.flightTimerBarPosition = nil
@@ -529,9 +567,9 @@ function AddOn:RevertFlightTimerBarPosition()
 end
 --------------------------------
 function AddOn:LayoutFlightTimerBar()
-	local frame = AddOn.flightTimerFrame
-	local clip = AddOn.flightTimerHeaderClip
-	local barFrame = AddOn.flightTimerBarFrame
+	local frame = flightTimerFrame
+	local clip = flightTimerHeaderClip
+	local barFrame = flightTimerBarFrame
 	if not frame or not clip or not barFrame then
 		return
 	end
@@ -540,16 +578,18 @@ function AddOn:LayoutFlightTimerBar()
 	barFrame:ClearAllPoints()
 	barFrame:SetSize(barOuterWidth, barOuterHeight)
 	local headerShown = clip:IsShown()
-	local headerHeight = headerShown and clip:GetHeight() or 0
+	local visibleHeight = NAME_HEIGHT + BAR_BORDER
+	local headerHeight = headerShown and visibleHeight or 0
 	local overlap = headerShown and HEADER_OVERLAP or 0
+	local reveal = headerShown and (flightTimerHeaderBottomReveal or 0) or 0
 	clip:ClearAllPoints()
-	clip:SetPoint("BOTTOM", barFrame, "TOP", 0, -overlap)
+	clip:SetPoint("BOTTOM", barFrame, "TOP", 0, -(overlap + reveal))
 
 	local extraLeft = 0
 	local extraRight = 0
 	local headerW = headerShown and clip:GetWidth() or 0
-	local earlyBtn = AddOn.flightTimerEarlyLandingButton
-	local soundBtn = AddOn.flightTimerSoundButton
+	local earlyBtn = flightTimerEarlyLandingButton
+	local soundBtn = flightTimerSoundButton
 	local earlyY = 0
 	if earlyBtn and earlyBtn:IsShown() and soundBtn and soundBtn:IsShown() then
 		earlyY = (soundBtn:GetHeight() - earlyBtn:GetHeight()) / 2
@@ -557,7 +597,7 @@ function AddOn:LayoutFlightTimerBar()
 	if earlyBtn and earlyBtn:IsShown() then
 		earlyBtn:ClearAllPoints()
 		if headerShown then
-			earlyBtn:SetPoint("BOTTOMRIGHT", clip, "LEFT", 0, earlyY)
+			earlyBtn:SetPoint("BOTTOMRIGHT", clip, "TOPLEFT", 0, -visibleHeight / 2 + earlyY)
 		else
 			earlyBtn:SetPoint("BOTTOMRIGHT", barFrame, "TOPLEFT", -SIDE_ICON_GAP, overlap + earlyY)
 		end
@@ -566,7 +606,7 @@ function AddOn:LayoutFlightTimerBar()
 	if soundBtn and soundBtn:IsShown() then
 		soundBtn:ClearAllPoints()
 		if headerShown then
-			soundBtn:SetPoint("BOTTOMLEFT", clip, "RIGHT", SIDE_ICON_GAP, 0)
+			soundBtn:SetPoint("BOTTOMLEFT", clip, "TOPRIGHT", SIDE_ICON_GAP, -visibleHeight / 2)
 		else
 			soundBtn:SetPoint("BOTTOMLEFT", barFrame, "TOPRIGHT", SIDE_ICON_GAP, overlap)
 		end
@@ -575,11 +615,16 @@ function AddOn:LayoutFlightTimerBar()
 
 	frame:SetSize(barOuterWidth + extraLeft + extraRight, headerHeight + barOuterHeight - overlap)
 	barFrame:SetPoint("BOTTOM", frame, "BOTTOM", (extraLeft - extraRight) / 2, 0)
+	local logo = flightTimerLogo
+	if logo then
+		logo:ClearAllPoints()
+		logo:SetPoint("TOP", clip, "BOTTOM", 0, -BRAND_LOGO_GAP)
+	end
 end
 --------------------------------
 function AddOn:SizeFlightTimerHeader(name)
-	local clip = AddOn.flightTimerHeaderClip
-	local header = AddOn.flightTimerHeader
+	local clip = flightTimerHeaderClip
+	local header = flightTimerHeader
 	if not clip or not header then
 		return
 	end
@@ -602,8 +647,14 @@ function AddOn:SizeFlightTimerHeader(name)
 	local innerWidth = math.min(BAR_WIDTH, textWidth + letterWidth * 2)
 	local width = innerWidth + BAR_BORDER * 2
 	local visibleHeight = NAME_HEIGHT + BAR_BORDER
-	clip:SetSize(width, visibleHeight)
-	header:SetSize(width, visibleHeight + EDGE_SIZE)
+	local reveal = flightTimerHeaderBottomReveal or 0
+	local clipHeight = visibleHeight + reveal
+	clip:SetSize(width, clipHeight)
+	if reveal > 0 then
+		header:SetSize(width, clipHeight)
+	else
+		header:SetSize(width, visibleHeight + EDGE_SIZE)
+	end
 	nameText:SetWidth(innerWidth)
 	clip:SetVerticalScroll(0)
 	clip:Show()
@@ -611,8 +662,8 @@ function AddOn:SizeFlightTimerHeader(name)
 end
 --------------------------------
 function AddOn:UpdateFlightTimerEarlyLandingButton()
-	local btn = AddOn.flightTimerEarlyLandingButton
-	local state = AddOn.flightTimerState
+	local btn = flightTimerEarlyLandingButton
+	local state = flightTimerState
 	if state and state.earlyLandingRequested and not state.preview then
 		AddOn:HideFlightTimerBar()
 		return
@@ -656,12 +707,12 @@ local function showFlightTimerSoundTooltip(self)
 end
 --------------------------------
 function AddOn:UpdateFlightTimerSoundButton()
-	local btn = AddOn.flightTimerSoundButton
+	local btn = flightTimerSoundButton
 	if not btn then
 		return
 	end
-	local clip = AddOn.flightTimerHeaderClip
-	local show = AddOn.flightTimerFrame and AddOn.flightTimerFrame:IsShown() and clip and clip:IsShown()
+	local clip = flightTimerHeaderClip
+	local show = flightTimerFrame and flightTimerFrame:IsShown() and clip and clip:IsShown()
 
 	if show then
 		btn:Show()
@@ -684,8 +735,8 @@ function AddOn:UpdateFlightTimerSoundButton()
 end
 --------------------------------
 function AddOn:EnsureFlightTimerBar()
-	if AddOn.flightTimerBar then
-		return AddOn.flightTimerBar
+	if flightTimerBar then
+		return flightTimerBar
 	end
 
 	local template = BackdropTemplateMixin and "BackdropTemplate" or nil
@@ -727,14 +778,14 @@ function AddOn:EnsureFlightTimerBar()
 	earlyBtn:SetFrameLevel(frame:GetFrameLevel() + 6)
 	earlyBtn:Hide()
 	earlyBtn:SetScript("OnClick", function()
-		if AddOn.flightTimerState and AddOn.flightTimerState.preview then
+		if flightTimerState and flightTimerState.preview then
 			return
 		end
 		if TaxiRequestEarlyLanding then
 			TaxiRequestEarlyLanding()
 		end
-		if AddOn.flightTimerState then
-			AddOn.flightTimerState.earlyLandingRequested = true
+		if flightTimerState then
+			flightTimerState.earlyLandingRequested = true
 		end
 		AddOn:UpdateFlightTimerEarlyLandingButton()
 	end)
@@ -747,7 +798,7 @@ function AddOn:EnsureFlightTimerBar()
 	earlyBtn:SetScript("OnLeave", function()
 		GameTooltip:Hide()
 	end)
-	AddOn.flightTimerEarlyLandingButton = earlyBtn
+	flightTimerEarlyLandingButton = earlyBtn
 	-- soundBtn allows user to enable or disable the arrival sound for the current flight only.
 	local soundBtn = CreateFrame("Button", nil, frame)
 	soundBtn:SetSize(20, 20)
@@ -769,7 +820,7 @@ function AddOn:EnsureFlightTimerBar()
 	soundBtn:SetScript("OnLeave", function()
 		GameTooltip:Hide()
 	end)
-	AddOn.flightTimerSoundButton = soundBtn
+	flightTimerSoundButton = soundBtn
 
 	local fillClip = CreateFrame("ScrollFrame", nil, barFrame)
 	fillClip:SetPoint("TOPLEFT", BAR_BORDER, -BAR_BORDER)
@@ -806,12 +857,23 @@ function AddOn:EnsureFlightTimerBar()
 	frame:RegisterEvent("DISPLAY_SIZE_CHANGED")
 	frame:RegisterEvent("UI_SCALE_CHANGED")
 
-	AddOn.flightTimerFrame = frame
-	AddOn.flightTimerHeaderClip = clip
-	AddOn.flightTimerHeader = header
-	AddOn.flightTimerBarFrame = barFrame
-	AddOn.flightTimerBar = fillClip
-	AddOn.flightTimerFill = fill
+	local logo = CreateFrame("Frame", nil, frame)
+	logo:SetSize(BRAND_LOGO_SIZE, BRAND_LOGO_SIZE)
+	logo:SetFrameLevel(frame:GetFrameLevel() + 4)
+	logo:EnableMouse(false)
+	logo:SetAlpha(0)
+	logo:Hide()
+	local logoTex = logo:CreateTexture(nil, "ARTWORK")
+	logoTex:SetAllPoints()
+	logoTex:SetTexture(BRAND_LOGO_TEXTURE)
+	flightTimerLogo = logo
+
+	flightTimerFrame = frame
+	flightTimerHeaderClip = clip
+	flightTimerHeader = header
+	flightTimerBarFrame = barFrame
+	flightTimerBar = fillClip
+	flightTimerFill = fill
 	AddOn:LayoutFlightTimerBar()
 	AddOn:PositionFlightTimerBar()
 	AddOn:ApplyFlightTimerBarStyle(1)
@@ -821,7 +883,7 @@ end
 function AddOn:ShowFlightCancelledMessage()
 	local msg = AddOn.L.flightTimerCancelled or "Flight Cancelled"
 	pcall(UIParentLoadAddOn, "Blizzard_CombatText")
-	local f = AddOn.flightCancelledFloater
+	local f = flightCancelledFloater
 	if not f then
 		f = CreateFrame("Frame", nil, UIParent)
 		f:SetSize(600, 48)
@@ -832,7 +894,7 @@ function AddOn:ShowFlightCancelledMessage()
 		fs:SetAllPoints()
 		fs:SetTextColor(1, 1, 0)
 		f.text = fs
-		AddOn.flightCancelledFloater = f
+		flightCancelledFloater = f
 	end
 	f.text:SetText(msg)
 	local cx, cy = UIParent:GetCenter()
@@ -860,17 +922,27 @@ function AddOn:ShowFlightCancelledMessage()
 end
 --------------------------------
 function AddOn:HideFlightTimerBar()
-	local cancelled = AddOn.flightTimerState
-		and AddOn.flightTimerState.earlyLandingRequested
-		and not AddOn.flightTimerState.preview
-	if AddOn.flightTimerFrame then
-		AddOn.flightTimerFrame:StopMovingOrSizing()
-		AddOn.flightTimerFrame:Hide()
+	local cancelled = flightTimerState
+		and flightTimerState.earlyLandingRequested
+		and not flightTimerState.preview
+	if flightTimerFrame then
+		flightTimerFrame:StopMovingOrSizing()
+		flightTimerFrame:SetAlpha(1)
+		flightTimerFrame:Hide()
 	end
-	if AddOn.flightTimerMover then
-		AddOn.flightTimerMover:Hide()
+	if flightTimerBarFrame then
+		flightTimerBarFrame:SetAlpha(1)
+		flightTimerBarFrame:Show()
 	end
-	AddOn.flightTimerState = nil
+	if flightTimerLogo then
+		flightTimerLogo:SetAlpha(0)
+		flightTimerLogo:Hide()
+	end
+	flightTimerHeaderBottomReveal = 0
+	if flightTimerMover then
+		flightTimerMover:Hide()
+	end
+	flightTimerState = nil
 	if cancelled then
 		AddOn:ShowFlightCancelledMessage()
 	end
@@ -902,7 +974,7 @@ function AddOn:StartFlightTimerBar(
 	if type(arrivalClock) ~= "string" or arrivalClock == "" then
 		arrivalClock = AddOn:FormatArrivalClock(math.max(0, (duration or 0) - elapsedAlready))
 	end
-	AddOn.flightTimerState = {
+	flightTimerState = {
 		startTime = GetTime() - elapsedAlready,
 		duration = duration,
 		originID = originID,
@@ -917,10 +989,16 @@ function AddOn:StartFlightTimerBar(
 
 	AddOn:EnsureFlightTimerBar()
 	AddOn:InitFlightTimerArrivalSound()
-	AddOn:SizeFlightTimerHeader(AddOn.flightTimerState.destName)
+	if flightTimerBarFrame then
+		flightTimerBarFrame:SetAlpha(1)
+		flightTimerBarFrame:Show()
+	end
+	flightTimerHeaderBottomReveal = 0
+	flightTimerFrame:SetAlpha(1)
+	AddOn:SizeFlightTimerHeader(flightTimerState.destName)
 	AddOn:PositionFlightTimerBar()
 	AddOn:ApplyFlightTimerBarStyle(1)
-	AddOn.flightTimerFrame:Show()
+	flightTimerFrame:Show()
 	AddOn:UpdateFlightTimerBar(0)
 	AddOn:UpdateFlightTimerMover()
 	AddOn:UpdateFlightTimerEarlyLandingButton()
@@ -929,19 +1007,132 @@ function AddOn:StartFlightTimerBar(
 	hideStockVehicleLeaveButton()
 end
 --------------------------------
+-- known is HasCompleteFlightData at takeoff/restore (forward time + path).
+local function isLearningFlightTimerState(state)
+	return state and not state.preview and not state.known
+end
+--------------------------------
+function AddOn:RequestFlightTimerEarlyLanding()
+	local state = flightTimerState
+	if state then
+		state.earlyLandingRequested = true
+		if AddOn.UpdateFlightTimerEarlyLandingButton then
+			AddOn:UpdateFlightTimerEarlyLandingButton()
+		end
+	end
+	local snap = flightTimerLiveSnapshot
+	if snap and snap.state then
+		snap.state.earlyLandingRequested = true
+	end
+end
+--------------------------------
+local function setHeaderBottomBorderReveal(reveal)
+	reveal = reveal or 0
+	if reveal < 0 then
+		reveal = 0
+	elseif reveal > HEADER_BOTTOM_REVEAL then
+		reveal = HEADER_BOTTOM_REVEAL
+	end
+	if flightTimerHeaderBottomReveal == reveal then
+		return
+	end
+	flightTimerHeaderBottomReveal = reveal
+	local clip = flightTimerHeaderClip
+	local header = flightTimerHeader
+	if clip and clip:IsShown() then
+		local visibleHeight = NAME_HEIGHT + BAR_BORDER
+		local clipHeight = visibleHeight + reveal
+		clip:SetHeight(clipHeight)
+		if header then
+			if reveal > 0 then
+				header:SetHeight(clipHeight)
+			else
+				header:SetHeight(visibleHeight + EDGE_SIZE)
+			end
+		end
+		AddOn:LayoutFlightTimerBar()
+	end
+end
+--------------------------------
+local function setBrandLogoAlpha(alpha)
+	local logo = flightTimerLogo
+	if not logo then
+		return
+	end
+	if not alpha or alpha <= 0 then
+		logo:SetAlpha(0)
+		logo:Hide()
+		return
+	end
+	if alpha > 1 then
+		alpha = 1
+	end
+	logo:SetAlpha(alpha)
+	logo:Show()
+end
+--------------------------------
+local function setTimerBarShown(shown)
+	local barFrame = flightTimerBarFrame
+	if not barFrame then
+		return
+	end
+	if shown then
+		setHeaderBottomBorderReveal(0)
+		barFrame:SetAlpha(1)
+		barFrame:Show()
+		setBrandLogoAlpha(0)
+	else
+		setHeaderBottomBorderReveal(HEADER_BOTTOM_REVEAL)
+		barFrame:SetAlpha(0)
+		barFrame:Hide()
+	end
+end
+--------------------------------
+local function applyLearningFlightTimerFade(state)
+	local barFrame = flightTimerBarFrame
+	if not barFrame then
+		return
+	end
+	if not isLearningFlightTimerState(state) then
+		setTimerBarShown(true)
+		return
+	end
+	local flightElapsed = GetTime() - (state.startTime or GetTime())
+	if flightElapsed < 0 then
+		flightElapsed = 0
+	end
+	if flightElapsed <= LEARNING_FADE_DELAY then
+		setTimerBarShown(true)
+		return
+	end
+	setHeaderBottomBorderReveal(HEADER_BOTTOM_REVEAL)
+	local fadeElapsed = flightElapsed - LEARNING_FADE_DELAY
+	if fadeElapsed >= LEARNING_FADE_DURATION then
+		setTimerBarShown(false)
+		local logoElapsed = fadeElapsed - LEARNING_FADE_DURATION
+		if logoElapsed >= BRAND_LOGO_FADE_DURATION then
+			setBrandLogoAlpha(1)
+		else
+			setBrandLogoAlpha(logoElapsed / BRAND_LOGO_FADE_DURATION)
+		end
+		return
+	end
+	setBrandLogoAlpha(0)
+	if not barFrame:IsShown() then
+		barFrame:Show()
+	end
+	barFrame:SetAlpha(1 - fadeElapsed / LEARNING_FADE_DURATION)
+end
+--------------------------------
 function AddOn:UpdateFlightTimerBar(dt)
-	local bar = AddOn.flightTimerBar
-	local fill = AddOn.flightTimerFill
-	local state = AddOn.flightTimerState
-	local frame = AddOn.flightTimerFrame
+	local bar = flightTimerBar
+	local fill = flightTimerFill
+	local state = flightTimerState
+	local frame = flightTimerFrame
 	if not bar or not fill or not frame or not state or not frame:IsShown() then
 		return
 	end
 	if not isFlightTimerBarEnabled() then
-		AddOn:HideFlightTimerBar()
-		return
-	end
-	if not state.preview and not UnitOnTaxi("player") then
 		AddOn:HideFlightTimerBar()
 		return
 	end
@@ -962,8 +1153,11 @@ function AddOn:UpdateFlightTimerBar(dt)
 	local elapsed = GetTime() - state.startTime
 	if elapsed < 0 then
 		elapsed = 0
-	elseif elapsed > duration then
+	end
+	if duration and duration > 0 and elapsed > duration then
 		elapsed = duration
+	elseif not duration or duration <= 0 then
+		elapsed = 0
 	end
 	state.displayedElapsed = state.displayedElapsed or 0
 	if state.displayedElapsed > elapsed then
@@ -973,19 +1167,24 @@ function AddOn:UpdateFlightTimerBar(dt)
 		state.displayedElapsed = state.displayedElapsed + (elapsed - state.displayedElapsed) * factor
 	end
 
-	local pct = state.displayedElapsed / duration
-	if pct < 0 then
-		pct = 0
-	elseif pct > 1 then
-		pct = 1
+	local pct = 0
+	if duration and duration > 0 then
+		pct = state.displayedElapsed / duration
+		if pct < 0 then
+			pct = 0
+		elseif pct > 1 then
+			pct = 1
+		end
 	end
 	bar:SetWidth(math.max(0.001, BAR_WIDTH * pct))
 
-	local remaining = math.max(0, duration - elapsed)
-	local timeText = AddOn.flightTimerBarFrame and AddOn.flightTimerBarFrame.timeText
+	local remaining = math.max(0, (duration or 0) - elapsed)
+	local timeText = flightTimerBarFrame and flightTimerBarFrame.timeText
 	local style = AddOn:GetFlightTimerBarStyle()
 	if timeText then
-		if style.timeDisplay == "arrival" and (state.known or state.estimated) then
+		if isLearningFlightTimerState(state) then
+			timeText:SetText(L.learningFlightTime)
+		elseif style.timeDisplay == "arrival" and (state.known or state.estimated) then
 			if not state.arrivalLabel then
 				local clock = state.arrivalClock or AddOn:FormatArrivalClock(duration)
 				state.arrivalClock = clock
@@ -1000,8 +1199,6 @@ function AddOn:UpdateFlightTimerBar(dt)
 			end
 		elseif state.estimated and duration and duration >= 1 then
 			timeText:SetText(AddOn:FormatEstimatedFlightTime(remaining))
-		elseif not state.known then
-			timeText:SetText(L.learningFlightTime)
 		else
 			timeText:SetText(AddOn:FormatFlightTime(remaining))
 		end
@@ -1012,6 +1209,7 @@ function AddOn:UpdateFlightTimerBar(dt)
 		local c = style.timeText
 		timeText:SetTextColor(c[1], c[2], c[3], c[4] or 1)
 	end
+	applyLearningFlightTimerFade(state)
 end
 --------------------------------
 local PREVIEW_DURATION = 90
@@ -1041,20 +1239,77 @@ function AddOn:IsFlightTimerOptionsOpen()
 	return false
 end
 --------------------------------
+local function copyFlightTimerState(state)
+	if type(state) ~= "table" then
+		return nil
+	end
+	local copy = {}
+	for key, value in pairs(state) do
+		copy[key] = value
+	end
+	return copy
+end
+--------------------------------
+local function captureFlightTimerLiveState()
+	local state = flightTimerState
+	if not state or state.preview then
+		return
+	end
+	flightTimerLiveSnapshot = {
+		state = copyFlightTimerState(state),
+		playSound = AddOn.playArrivalSoundThisFlight,
+	}
+end
+--------------------------------
+local function restoreFlightTimerLiveState()
+	local snap = flightTimerLiveSnapshot
+	flightTimerLiveSnapshot = nil
+	if not snap or type(snap.state) ~= "table" then
+		return false
+	end
+	local s = snap.state
+	if s.earlyLandingRequested or not UnitOnTaxi("player") then
+		return false
+	end
+	local elapsed = GetTime() - (s.startTime or GetTime())
+	if elapsed < 0 then
+		elapsed = 0
+	end
+	AddOn:StartFlightTimerBar(
+		s.originID,
+		s.destID,
+		s.duration,
+		s.destName,
+		s.estimated,
+		elapsed,
+		nil,
+		s.numHops,
+		s.known
+	)
+	if snap.playSound ~= nil then
+		AddOn.playArrivalSoundThisFlight = snap.playSound
+		if AddOn.UpdateFlightTimerSoundButton then
+			AddOn:UpdateFlightTimerSoundButton()
+		end
+	end
+	return flightTimerState and not flightTimerState.preview
+end
+--------------------------------
 function AddOn:OnFlightTimerOptionsClosed()
 	if AddOn:IsFlightTimerOptionsOpen() then
 		AddOn:UpdateFlightTimerMover()
 		return
 	end
-	AddOn.flightTimerMoving = false
-	AddOn.flightTimerBarPositionSnapshot = nil
-	AddOn.flightTimerBarStyleSnapshot = nil
-	local inRealFlight = UnitOnTaxi("player") and AddOn.flightTimerState and not AddOn.flightTimerState.preview
-	if not inRealFlight then
-		AddOn:HideFlightTimerBar()
-	else
-		AddOn:UpdateFlightTimerMover()
+	flightTimerMoving = false
+	flightTimerBarPositionSnapshot = nil
+	if AddOn.ClearFlightTimerBarStyleSnapshot then
+		AddOn:ClearFlightTimerBarStyleSnapshot()
 	end
+	if restoreFlightTimerLiveState() then
+		AddOn:UpdateFlightTimerMover()
+		return
+	end
+	AddOn:HideFlightTimerBar()
 end
 --------------------------------
 function AddOn:RefreshFlightTimerBarPreview()
@@ -1063,23 +1318,30 @@ function AddOn:RefreshFlightTimerBarPreview()
 		if AddOn.CaptureFlightTimerBarStyleSnapshot then
 			AddOn:CaptureFlightTimerBarStyleSnapshot()
 		end
-	end
-	if AddOn.flightTimerState and not AddOn.flightTimerState.preview then
+		captureFlightTimerLiveState()
+	else
+		if flightTimerState and not flightTimerState.preview then
+			AddOn:UpdateFlightTimerMover()
+			return
+		end
+		if flightTimerState and flightTimerState.preview then
+			AddOn:HideFlightTimerBar()
+		end
 		AddOn:UpdateFlightTimerMover()
 		return
 	end
-	if not AddOn:IsFlightTimerOptionsOpen() or not isFlightTimerBarEnabled() or UnitOnTaxi("player") then
-		if AddOn.flightTimerState and AddOn.flightTimerState.preview then
+	if not isFlightTimerBarEnabled() then
+		if flightTimerState and flightTimerState.preview then
 			AddOn:HideFlightTimerBar()
 		end
 		AddOn:UpdateFlightTimerMover()
 		return
 	end
 	if
-		AddOn.flightTimerState
-		and AddOn.flightTimerState.preview
-		and AddOn.flightTimerFrame
-		and AddOn.flightTimerFrame:IsShown()
+		flightTimerState
+		and flightTimerState.preview
+		and flightTimerFrame
+		and flightTimerFrame:IsShown()
 	then
 		AddOn:ApplyFlightTimerBarStyle(1 - PREVIEW_ELAPSED / PREVIEW_DURATION)
 		AddOn:UpdateFlightTimerBar(0)
@@ -1087,7 +1349,7 @@ function AddOn:RefreshFlightTimerBarPreview()
 		return
 	end
 	local destName = AddOn.L.flightTimerPreviewDest or "Gadgetzan"
-	AddOn.flightTimerState = {
+	flightTimerState = {
 		preview = true,
 		startTime = GetTime() - PREVIEW_ELAPSED,
 		duration = PREVIEW_DURATION,
@@ -1100,10 +1362,12 @@ function AddOn:RefreshFlightTimerBarPreview()
 	}
 	AddOn:EnsureFlightTimerBar()
 	AddOn:InitFlightTimerArrivalSound()
+	setTimerBarShown(true)
+	flightTimerFrame:SetAlpha(1)
 	AddOn:SizeFlightTimerHeader(destName)
 	AddOn:PositionFlightTimerBar()
 	AddOn:ApplyFlightTimerBarStyle(1 - PREVIEW_ELAPSED / PREVIEW_DURATION)
-	AddOn.flightTimerFrame:Show()
+	flightTimerFrame:Show()
 	AddOn:UpdateFlightTimerBar(0)
 	AddOn:UpdateFlightTimerMover()
 	AddOn:UpdateFlightTimerEarlyLandingButton()
@@ -1115,6 +1379,14 @@ function AddOn:InitTaxiTimer()
 	AddOn:AddMessageHandler(
 		AddOn.Message.TAXI_START,
 		function(originID, destID, duration, destName, estimated, arrivalClock, numHops, known)
+			local snap = flightTimerLiveSnapshot
+			if snap and snap.state and snap.state.originID == originID and snap.state.destID == destID then
+				return
+			end
+			local state = flightTimerState
+			if state and not state.preview and state.originID == originID and state.destID == destID then
+				return
+			end
 			AddOn:StartFlightTimerBar(
 				originID,
 				destID,
@@ -1126,9 +1398,13 @@ function AddOn:InitTaxiTimer()
 				numHops,
 				known
 			)
+			if AddOn:IsFlightTimerOptionsOpen() then
+				AddOn:RefreshFlightTimerBarPreview()
+			end
 		end
 	)
 	AddOn:AddMessageHandler(AddOn.Message.TAXI_END, function()
+		flightTimerLiveSnapshot = nil
 		AddOn:HideFlightTimerBar()
 		AddOn:RefreshFlightTimerBarPreview()
 	end)

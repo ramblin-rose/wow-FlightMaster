@@ -125,6 +125,9 @@ function AddOn:SendSyncMessage(msg, distribution, target, prio, level)
 		return false
 	end
 	self:SendCommMessage(PREFIX, encoded, distribution, target, prio or "BULK")
+	if self.LogOutgoingSyncMessage then
+		self:LogOutgoingSyncMessage(msg)
+	end
 	return true
 end
 --------------------------------
@@ -165,7 +168,7 @@ function AddOn:OnFlightSyncComm(prefix, text, distribution, sender)
 	if samePlayer(self, sender) then
 		return
 	end
-	if not self:GetShareFlightData() then
+	if not self:GetDataSharing() then
 		return
 	end
 	if Ambiguate then

@@ -50,15 +50,12 @@ function AddOn:HideRouteLines()
 end
 --------------------------------
 function AddOn:PerformRouteLineDraw(line, taxiNodeIndex, routeNodeIndex, frame)
-	local taxiNodePositions = AddOn.taxiNodePositions
 	local srcSlot = TaxiGetNodeSlot(taxiNodeIndex, routeNodeIndex, true)
 	local dstSlot = TaxiGetNodeSlot(taxiNodeIndex, routeNodeIndex, false)
-	local src = srcSlot and taxiNodePositions[srcSlot]
-	local dst = dstSlot and taxiNodePositions[dstSlot]
-	-- Last hop must end at the hovered destination even if TBC reports a
-	-- waypoint slot that is not a flight master.
+	local src = srcSlot and AddOn:GetTaxiNodePosition(srcSlot)
+	local dst = dstSlot and AddOn:GetTaxiNodePosition(dstSlot)
 	if not dst and routeNodeIndex == GetNumRoutes(taxiNodeIndex) then
-		dst = taxiNodePositions[taxiNodeIndex]
+		dst = AddOn:GetTaxiNodePosition(taxiNodeIndex)
 	end
 
 	if src and dst then

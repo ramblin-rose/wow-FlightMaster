@@ -46,7 +46,9 @@ end
 FlightMasterPointDataProviderMixin = CreateFromMixins(MapCanvasDataProviderMixin)
 function AddOn:InitFlightMasterDataProvider()
 	AddOn.factionGroup = UnitFactionGroup("player")
-	AddOn.taxiNodePositions = {}
+	if AddOn.ClearTaxiNodePositions then
+		AddOn:ClearTaxiNodePositions()
+	end
 	AddOn.currentTaxiNode = nil
 	AddOn.showUnknownPoints = false
 	AddOn.dataProvider = CreateFromMixins(FlightMasterPointDataProviderMixin)
@@ -73,7 +75,9 @@ end
 function FlightMasterPointDataProviderMixin:RemoveAllData()
 	self:GetMap():RemoveAllPinsByTemplate(AddOn.pointPinTemplate)
 	AddOn:HideRouteLines()
-	wipe(AddOn.taxiNodePositions)
+	if AddOn.ClearTaxiNodePositions then
+		AddOn:ClearTaxiNodePositions()
+	end
 end
 --------------------------------
 local function shortTaxiName(name)
@@ -227,7 +231,7 @@ function FlightMasterPointDataProviderMixin:RefreshAllData(fromOnShow)
 					if taxiNode.state == nil then
 						taxiNode.state = taxiNodeTypeToState(sessionType)
 					end
-					AddOn.taxiNodePositions[i] = taxiNode
+					AddOn:SetTaxiNodePosition(i, taxiNode)
 				end
 
 				local isSessionFlyable = sessionType == "CURRENT" or sessionType == "REACHABLE"
@@ -251,7 +255,7 @@ function FlightMasterPointDataProviderMixin:RefreshAllData(fromOnShow)
 					pin:UpdateTexture()
 
 					if sessionType == "CURRENT" or pin.taxiNode.state == Enum.FlightPathState.Current then
-						AddOn.originTaxiNode = taxiNode
+						AddOn:SetOriginTaxiNode(taxiNode)
 					end
 				end
 			end

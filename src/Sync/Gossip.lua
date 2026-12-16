@@ -25,10 +25,7 @@ function AddOn:InfectFlightRumor(kind, originID, destID)
 	if not originID or not destID then
 		return
 	end
-	if kind == "p" and not self:GetShareFlightPaths() then
-		return
-	end
-	if not self:GetShareFlightData() then
+	if not self:GetDataSharing() then
 		return
 	end
 	local s = self:EnsureSyncState()
@@ -88,7 +85,7 @@ function AddOn:BuildPathRumorMessage(originID, destID)
 end
 --------------------------------
 function AddOn:SyncGossipTick()
-	if not self:GetShareFlightData() then
+	if not self:GetDataSharing() then
 		return
 	end
 	if self.CanExchangeSyncData and not self:CanExchangeSyncData() then
