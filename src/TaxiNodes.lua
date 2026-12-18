@@ -257,3 +257,69 @@ function AddOn:GetOriginTaxiNodeID()
 	end
 	return AddOn:GetTaxiNodeIDForSlot(AddOn:GetCurrentTaxiSlot())
 end
+--------------------------------
+local function findTaxiNodeByIDOnMap(nodeID, mapID)
+	if not mapID or not C_TaxiMap then
+		return
+	end
+	local function search(nodes)
+		if type(nodes) ~= "table" then
+			return
+		end
+		for _, node in ipairs(nodes) do
+			if AddOn:GetTaxiNodeID(node) == nodeID then
+				return node
+			end
+		end
+	end
+	if C_TaxiMap.GetTaxiNodesForMap then
+		local ok, nodes = pcall(C_TaxiMap.GetTaxiNodesForMap, mapID)
+		if ok then
+			local node = search(nodes)
+			if node then
+				return node, mapID
+			end
+		end
+	end
+	if C_TaxiMap.GetAllTaxiNodes then
+		local ok, nodes = pcall(C_TaxiMap.GetAllTaxiNodes, mapID)
+		if ok then
+			local node = search(nodes)
+			if node then
+				return node, mapID
+			end
+		end
+	end
+end
+--------------------------------
+function AddOn:GetTaxiNodeMapXY(nodeID, toMapID)
+	nodeID = tonumber(nodeID)
+	toMapID = tonumber(toMapID)
+	if not nodeID or not toMapID then
+		return
+	end
+	local node, fromMapID = findTaxiNodeByIDOnMap(nodeID, toMapID)
+	if not node then
+		local mapIDs = taxiNodeNameMapIDs()
+		for i = 1, #mapIDs do
+			local mapID = mapIDs[i]
+			if mapID ~= toMapID then
+				node, fromMapID = findTaxiNodeByIDOnMap(nodeID, mapID)
+				if node then
+					break
+				end
+			end
+		end
+	end
+	if not node then
+		return
+	end
+	local position = node.position
+	if fromMapID and fromMapID ~= toMapID and AddOn.ConvertMapPosition then
+		position = AddOn:ConvertMapPosition(position, fromMapID, toMapID)
+	end
+	if not AddOn.GetPositionXY then
+		return
+	end
+	return AddOn:GetPositionXY(position)
+end

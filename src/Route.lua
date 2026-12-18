@@ -47,6 +47,9 @@ function AddOn:HideRouteLines()
 			AddOn:GetCorridorLine(i):Hide()
 		end
 	end
+	if AddOn.HideInFlightPathMarkers then
+		AddOn:HideInFlightPathMarkers()
+	end
 end
 --------------------------------
 function AddOn:PerformRouteLineDraw(line, taxiNodeIndex, routeNodeIndex, frame)
@@ -154,9 +157,12 @@ function AddOn:DrawInFlightRoute()
 	if used < 1 and AddOn.DrawSmoothFlightPath then
 		used = AddOn:DrawSmoothFlightPath(originID, destID, frame, 1) or 0
 		hideUnusedRouteLines(used)
-		return
+	else
+		hideUnusedCorridorLines(used)
 	end
-	hideUnusedCorridorLines(used)
+	if AddOn.ShowInFlightPathMarkers then
+		AddOn:ShowInFlightPathMarkers(originID, destID, frame)
+	end
 end
 --------------------------------
 function AddOn:DrawOneHopLines()

@@ -2,10 +2,12 @@ local AddOn = _G[select(1, ...)]
 --------------------------------
 local MAX_SMOOTH_SEGMENTS = 200
 local MIN_PIXELS_PER_STEP = 8
-local FILLET_FRACTION = 0.3
+local DRAW_RDP_PIXELS = 5
+local FILLET_FRACTION = 0.35
 local MAX_FILLET_SHARE = 0.45
 local MAX_FILLET_PIXELS = 40
-local MIN_TURN_SIN = 0.2
+local MIN_FILLET_PIXELS = 3
+local MIN_TURN_SIN = 0.12
 local CORRIDOR_WIDTH = 44
 --------------------------------
 local function isOnMap(x, y)
@@ -40,6 +42,66 @@ local function distPx(a, b, w, h)
 	local dx = (b.x - a.x) * w
 	local dy = (b.y - a.y) * h
 	return math.sqrt(dx * dx + dy * dy)
+end
+--------------------------------
+local function perpDistPx(p, a, b, w, h)
+	local px, py = p.x * w, p.y * h
+	local ax, ay = a.x * w, a.y * h
+	local bx, by = b.x * w, b.y * h
+	local dx, dy = bx - ax, by - ay
+	local len2 = dx * dx + dy * dy
+	if len2 == 0 then
+		dx, dy = px - ax, py - ay
+		return math.sqrt(dx * dx + dy * dy)
+	end
+	local t = ((px - ax) * dx + (py - ay) * dy) / len2
+	if t < 0 then
+		t = 0
+	elseif t > 1 then
+		t = 1
+	end
+	dx = px - (ax + t * dx)
+	dy = py - (ay + t * dy)
+	return math.sqrt(dx * dx + dy * dy)
+end
+--------------------------------
+-- Drop map samples that sit within DRAW_RDP_PIXELS of the chord. Kept
+-- vertices are still recorded samples. 5px stays inside the visible stroke
+-- so the map cursor remains on the corridor.
+local function simplifyMapPoints(points, w, h)
+	local n = #points
+	if n <= 2 then
+		return points
+	end
+	local keep = {}
+	keep[1] = true
+	keep[n] = true
+	local stack = { { 1, n } }
+	while #stack > 0 do
+		local range = stack[#stack]
+		stack[#stack] = nil
+		local first, last = range[1], range[2]
+		local maxDist, maxI = 0, nil
+		for i = first + 1, last - 1 do
+			local d = perpDistPx(points[i], points[first], points[last], w, h)
+			if d > maxDist then
+				maxDist = d
+				maxI = i
+			end
+		end
+		if maxI and maxDist > DRAW_RDP_PIXELS then
+			keep[maxI] = true
+			stack[#stack + 1] = { first, maxI }
+			stack[#stack + 1] = { maxI, last }
+		end
+	end
+	local out = {}
+	for i = 1, n do
+		if keep[i] then
+			out[#out + 1] = points[i]
+		end
+	end
+	return out
 end
 --------------------------------
 local function quadBezier(ax, ay, cx, cy, bx, by, t)
@@ -88,7 +150,7 @@ local function filletPolyline(points, w, h)
 			if math.abs(cross) >= MIN_TURN_SIN then
 				local r = math.min(d1, d2) * FILLET_FRACTION
 				r = math.min(r, d1 * MAX_FILLET_SHARE, d2 * MAX_FILLET_SHARE, MAX_FILLET_PIXELS)
-				if r >= MIN_PIXELS_PER_STEP then
+				if r >= MIN_FILLET_PIXELS then
 					local s1 = r / d1
 					local s2 = r / d2
 					local t1x = p1.x - (p1.x - p0.x) * s1
@@ -186,6 +248,7 @@ local function prepareFlightPath(originNodeID, destNodeID, frame)
 	if #mapPoints < 2 then
 		return
 	end
+	mapPoints = simplifyMapPoints(mapPoints, w, h)
 	return filletPolyline(mapPoints, w, h)
 end
 --------------------------------
@@ -217,4 +280,102 @@ function AddOn:DrawCorridorFlightPath(originNodeID, destNodeID, frame, startInde
 		return used
 	end
 	return 0
+end
+--------------------------------
+local IN_FLIGHT_MARKER_SIZE = 14
+local IN_FLIGHT_MARKER_TEXTURE = "Interface\\AddOns\\FlightMaster\\assets\\icon.tga"
+local IN_FLIGHT_MARKER_START_TINT = { 0.45, 1, 0.45 }
+local inFlightPathMarkers
+--------------------------------
+function AddOn:HideInFlightPathMarkers()
+	if not inFlightPathMarkers then
+		return
+	end
+	for i = 1, #inFlightPathMarkers do
+		inFlightPathMarkers[i]:Hide()
+	end
+end
+--------------------------------
+local function ensureInFlightPathMarkers(anchor)
+	local level = (anchor:GetFrameLevel() or 0) + 10
+	if inFlightPathMarkers then
+		for i = 1, #inFlightPathMarkers do
+			local marker = inFlightPathMarkers[i]
+			if marker:GetParent() ~= anchor then
+				marker:SetParent(anchor)
+			end
+			pcall(marker.SetFrameLevel, marker, level)
+		end
+		return inFlightPathMarkers
+	end
+	local markers = {}
+	for i = 1, 2 do
+		local marker = CreateFrame("Frame", nil, anchor)
+		marker:SetWidth(IN_FLIGHT_MARKER_SIZE)
+		marker:SetHeight(IN_FLIGHT_MARKER_SIZE)
+		marker:EnableMouse(false)
+		pcall(marker.SetFrameLevel, marker, level)
+		local tex = marker:CreateTexture(nil, "OVERLAY")
+		tex:SetAllPoints()
+		tex:SetTexture(IN_FLIGHT_MARKER_TEXTURE)
+		if i == 1 then
+			local tint = IN_FLIGHT_MARKER_START_TINT
+			tex:SetVertexColor(tint[1], tint[2], tint[3])
+		end
+		marker:Hide()
+		markers[i] = marker
+	end
+	inFlightPathMarkers = markers
+	return markers
+end
+--------------------------------
+local function placeInFlightPathMarker(marker, anchor, point, w, h)
+	if not marker or not point or not point.x or not point.y then
+		if marker then
+			marker:Hide()
+		end
+		return
+	end
+	marker:ClearAllPoints()
+	marker:SetPoint("CENTER", anchor, "BOTTOMLEFT", point.x * w, (1.0 - point.y) * h)
+	marker:Show()
+end
+--------------------------------
+local function taxiNodeMapPoint(nodeID)
+	local mapID = AddOn.mapInfo and AddOn.mapInfo.mapID
+	if not mapID or not AddOn.GetTaxiNodeMapXY then
+		return
+	end
+	local x, y = AddOn:GetTaxiNodeMapXY(nodeID, mapID)
+	if x and y then
+		return { x = x, y = y }
+	end
+end
+--------------------------------
+function AddOn:ShowInFlightPathMarkers(originNodeID, destNodeID, frame)
+	if not frame then
+		AddOn:HideInFlightPathMarkers()
+		return
+	end
+	local w, h = AddOn:GetFrameDim(frame)
+	if not w or not h or w <= 0 or h <= 0 then
+		AddOn:HideInFlightPathMarkers()
+		return
+	end
+	local startPoint, endPoint
+	local points = prepareFlightPath(originNodeID, destNodeID, frame)
+	if points and #points >= 2 then
+		startPoint = points[1]
+		endPoint = points[#points]
+	else
+		startPoint = taxiNodeMapPoint(originNodeID)
+		endPoint = taxiNodeMapPoint(destNodeID)
+	end
+	if not startPoint and not endPoint then
+		AddOn:HideInFlightPathMarkers()
+		return
+	end
+	local markers = ensureInFlightPathMarkers(frame)
+	placeInFlightPathMarker(markers[1], frame, startPoint, w, h)
+	placeInFlightPathMarker(markers[2], frame, endPoint, w, h)
 end
