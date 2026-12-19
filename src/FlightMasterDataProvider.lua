@@ -1,9 +1,54 @@
 local AddOn = _G[select(1, ...)]
 --------------------------------
+-- Continent must match the player's continent; a zone (or other child map)
+-- must belong to that continent.
+local function playerContinentMapContext(self)
+	local map = self:GetMap()
+	if not map then
+		return
+	end
+	local mapInfo = C_Map.GetMapInfo(map:GetMapID())
+	if not mapInfo then
+		return
+	end
+	local playerContinentMapID = AddOn:GetPlayerContinentMapID()
+	local continentMapType = AddOn:GetContinentMapType()
+	local isValidZoneMap = mapInfo.mapType > continentMapType
+		and (AddOn:GetNearestContinentID(mapInfo.mapID) == playerContinentMapID)
+	local isValidContinentMap = mapInfo.mapType == continentMapType
+		and mapInfo.mapID == playerContinentMapID
+	return mapInfo, playerContinentMapID, isValidZoneMap, isValidContinentMap
+end
+--------------------------------
+local function prepareRouteMap(self)
+	local mapInfo, playerContinentMapID, isValidZoneMap, isValidContinentMap = playerContinentMapContext(self)
+	AddOn.mapInfo = mapInfo
+	if not AddOn.mapInfo then
+		return
+	end
+	AddOn.frameRouteMap:SetAllPoints()
+	if isValidZoneMap or isValidContinentMap then
+		return playerContinentMapID, isValidZoneMap
+	end
+end
+--------------------------------
+local function refreshInFlightWorldMap()
+	if AddOn.flightMasterContext or not AddOn.dataProvider then
+		return
+	end
+	if WorldMapFrame and WorldMapFrame:IsShown() then
+		AddOn.dataProvider:RefreshAllData()
+	else
+		AddOn:HideRouteLines()
+	end
+end
+--------------------------------
 FlightMasterPointDataProviderMixin = CreateFromMixins(MapCanvasDataProviderMixin)
 function AddOn:InitFlightMasterDataProvider()
 	AddOn.factionGroup = UnitFactionGroup("player")
-	AddOn.taxiNodePositions = {}
+	if AddOn.ClearTaxiNodePositions then
+		AddOn:ClearTaxiNodePositions()
+	end
 	AddOn.currentTaxiNode = nil
 	AddOn.showUnknownPoints = false
 	AddOn.dataProvider = CreateFromMixins(FlightMasterPointDataProviderMixin)
@@ -18,6 +63,8 @@ function AddOn:InitFlightMasterDataProvider()
 	local _, _, classId = UnitClass("player")
 	AddOn.isPlayerShapeShifter = classId == 11 or classId == 7
 	WorldMapFrame:AddDataProvider(AddOn.dataProvider)
+	AddOn:AddMessageHandler(AddOn.Message.TAXI_START, refreshInFlightWorldMap)
+	AddOn:AddMessageHandler(AddOn.Message.TAXI_END, refreshInFlightWorldMap)
 end
 --------------------------------
 function FlightMasterPointDataProviderMixin:OnAdded(mapCanvas)
@@ -28,7 +75,9 @@ end
 function FlightMasterPointDataProviderMixin:RemoveAllData()
 	self:GetMap():RemoveAllPinsByTemplate(AddOn.pointPinTemplate)
 	AddOn:HideRouteLines()
-	wipe(AddOn.taxiNodePositions)
+	if AddOn.ClearTaxiNodePositions then
+		AddOn:ClearTaxiNodePositions()
+	end
 end
 --------------------------------
 local function shortTaxiName(name)
@@ -138,24 +187,8 @@ end
 function FlightMasterPointDataProviderMixin:RefreshAllData(fromOnShow)
 	self:RemoveAllData()
 	if AddOn.flightMasterContext then
-		local playerContinentMapID = AddOn:GetPlayerContinentMapID()
-
-		AddOn.mapInfo = C_Map.GetMapInfo(self:GetMap():GetMapID())
-		if not AddOn.mapInfo then
-			return
-		end
-		AddOn.frameRouteMap:SetAllPoints()
-		-- continent must match player continent;
-		-- zone (or other child map) must belong to player continent;
-		-- ignore otherwise.
-		local continentMapType = AddOn:GetContinentMapType()
-		local isValidZoneMap = AddOn.mapInfo.mapType > continentMapType
-			and (AddOn:GetNearestContinentID(AddOn.mapInfo.mapID) == playerContinentMapID)
-
-		local isValidContinentMap = AddOn.mapInfo.mapType == continentMapType
-			and AddOn.mapInfo.mapID == playerContinentMapID
-
-		if isValidZoneMap or isValidContinentMap then
+		local playerContinentMapID, isValidZoneMap = prepareRouteMap(self)
+		if playerContinentMapID then
 			local numNodes = NumTaxiNodes()
 			local name, pin, taxiNode, sessionType
 			local bySlot, byName, byShort = self:GetMapTaxiNodeLookup(AddOn.mapInfo.mapID)
@@ -190,12 +223,15 @@ function FlightMasterPointDataProviderMixin:RefreshAllData(fromOnShow)
 
 				-- Always keep hop endpoints, including TBC DISTANT nodes.
 				-- C_TaxiMap.slotIndex is not the live taxi-session index.
+				-- Persist times/paths with nodeID; only slotIndex is the session handle.
 				if taxiNode then
+					local nodeID = taxiNode.nodeID
 					taxiNode.slotIndex = i
+					taxiNode.nodeID = nodeID
 					if taxiNode.state == nil then
 						taxiNode.state = taxiNodeTypeToState(sessionType)
 					end
-					AddOn.taxiNodePositions[i] = taxiNode
+					AddOn:SetTaxiNodePosition(i, taxiNode)
 				end
 
 				local isSessionFlyable = sessionType == "CURRENT" or sessionType == "REACHABLE"
@@ -219,15 +255,19 @@ function FlightMasterPointDataProviderMixin:RefreshAllData(fromOnShow)
 					pin:UpdateTexture()
 
 					if sessionType == "CURRENT" or pin.taxiNode.state == Enum.FlightPathState.Current then
-						AddOn.originTaxiNode = taxiNode
+						AddOn:SetOriginTaxiNode(taxiNode)
 					end
 				end
 			end
 			if AddOn.currentTaxiNode then
 				AddOn:DrawHighlightedRoute(AddOn.currentTaxiNode)
-			elseif isValidContinentMap then
+			else
 				AddOn:DrawOneHopLines()
 			end
+		end
+	elseif UnitOnTaxi("player") and AddOn:GetShowSmoothRoutes() then
+		if prepareRouteMap(self) and AddOn.DrawInFlightRoute then
+			AddOn:DrawInFlightRoute()
 		end
 	end
 end
@@ -305,8 +345,6 @@ function FlightMasterPointPinMixin:OnMouseEnter()
 		return
 	end
 
-	local continentMapType = AddOn.GetContinentMapType and AddOn:GetContinentMapType() or 2
-	local isZone = AddOn.mapInfo and AddOn.mapInfo.mapType ~= continentMapType
 	local sessionType = TaxiNodeGetType(index)
 
 	AddOn:HideRouteLines()
@@ -321,10 +359,11 @@ function FlightMasterPointPinMixin:OnMouseEnter()
 
 	if sessionType == "REACHABLE" then
 		SetTooltipMoney(GameTooltip, TaxiNodeCost(index))
+		AddOn:AddFlightTimeTooltipLine(index)
 		AddOn:DrawHighlightedRoute(index)
 	elseif sessionType == "DISTANT" or sessionType == "NONE" then
 		GameTooltip:AddLine(ERR_TAXINOPATHS, 250, 250, 250, true)
-	elseif sessionType == "CURRENT" and not isZone then
+	elseif sessionType == "CURRENT" then
 		GameTooltip:AddLine(TAXINODEYOUAREHERE, 1.0, 1.0, 1.0, true)
 		AddOn:DrawOneHopLines()
 	end
@@ -334,6 +373,10 @@ end
 --------------------------------
 function FlightMasterPointPinMixin:OnMouseLeave()
 	GameTooltip:Hide()
+	if AddOn.flightMasterContext then
+		AddOn.currentTaxiNode = nil
+		AddOn:DrawOneHopLines()
+	end
 end
 --------------------------------
 function FlightMasterPointPinMixin:IsMouseClickEnabled()

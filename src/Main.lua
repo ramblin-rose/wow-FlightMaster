@@ -3,9 +3,13 @@ local AddOn = _G[select(1, ...)]
 
 function AddOn:OnInitialize()
 	AddOn.Timer = LibStub("AceTimer-3.0")
+	-- Prefixes must be registered before PLAYER_ENTERING_WORLD.
+	AddOn:InitSyncTransport()
 	AddOn:RegisterEvent("PLAYER_ENTERING_WORLD", function()
 		AddOn:UnregisterEvent("PLAYER_ENTERING_WORLD")
+		AddOn:InitSettings()
 		AddOn:InitConfig()
+		AddOn:InitSlash()
 		AddOn:InitFrame()
 		AddOn:InitHook()
 		AddOn:InitMap()
@@ -13,6 +17,8 @@ function AddOn:OnInitialize()
 		AddOn:InitRoute()
 		AddOn:InitFlightMasterDataProvider()
 		AddOn:InitTaxiLog()
+		AddOn:InitSync()
+		AddOn:InitTaxiTimer()
 		AddOn:InitCompatibility()
 		AddOn:SetEnabled(true)
 		AddOn:AddMessageHandler(AddOn.Message.ENABLE_ADDON, AddOn.onEnableAddOn)
@@ -83,6 +89,9 @@ function AddOn:OnTaxiMapOpened(...)
 	end
 	AddOn:EnableDataProviderRefresh(true)
 	AddOn:EnableFlightMasterInteractionDistance(true)
+	if AddOn.NotifySyncTaxiMapOpened then
+		AddOn:NotifySyncTaxiMapOpened()
+	end
 end
 --------------------------------
 function AddOn:OnShowWorldMapFrame()
@@ -95,6 +104,8 @@ function AddOn:OnShowWorldMapFrame()
 	-- continent taxi view on the next frame so it wins that reset.
 	if AddOn.flightMasterContext then
 		AddOn:RestoreTaxiContinentMap()
+	elseif UnitOnTaxi("player") then
+		AddOn:EnableDataProviderRefresh(true)
 	end
 end
 --------------------------------
@@ -132,6 +143,7 @@ function AddOn:OnHideWorldMapFrame()
 			AddOn.Timer:CancelTimer(AddOn.pendingContinentRestore)
 			AddOn.pendingContinentRestore = nil
 		end
+		AddOn:HideRouteLines()
 		if AddOn.flightMasterContext then
 			if AddOn.hooks[TaxiFrame] and AddOn.hooks[TaxiFrame].OnHide then
 				AddOn.hooks[TaxiFrame]:OnHide(TaxiFrame)
@@ -139,7 +151,6 @@ function AddOn:OnHideWorldMapFrame()
 			end
 			AddOn.flightMasterContext = nil
 			AddOn.currentTaxiNode = nil
-			AddOn:HideRouteLines()
 		end
 	end, 0)
 end
