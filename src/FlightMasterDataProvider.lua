@@ -259,6 +259,9 @@ function FlightMasterPointDataProviderMixin:RefreshAllData(fromOnShow)
 					end
 				end
 			end
+			if AddOn.CacheDisplayedFlightTimes then
+				AddOn:CacheDisplayedFlightTimes()
+			end
 			if AddOn.currentTaxiNode then
 				AddOn:DrawHighlightedRoute(AddOn.currentTaxiNode)
 			else

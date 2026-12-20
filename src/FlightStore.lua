@@ -311,7 +311,16 @@ function AddOn:SetFlightPath(originNodeID, destNodeID, samples)
 	if self.SimplifyFlightPath then
 		copy = self:SimplifyFlightPath(copy) or copy
 	end
-	local _, oldN = self:GetFlightPathMeta(originNodeID, destNodeID)
+	local oldSamples, oldN, oldGen = self:GetFlightPathMeta(originNodeID, destNodeID)
+	if oldSamples and self.HashFlightPathRecord then
+		-- n is omitted from the compare (always 1) so observation count
+		-- does not look like a geometry change.
+		local newHash = self:HashFlightPathRecord(originNodeID, destNodeID, copy, 1, PATH_SCHEMA_GENERATION)
+		local oldHash = self:HashFlightPathRecord(originNodeID, destNodeID, oldSamples, 1, oldGen)
+		if newHash and newHash == oldHash then
+			return
+		end
+	end
 	writePathRecord(self, originNodeID, destNodeID, copy, (oldN or 0) + 1, false, PATH_SCHEMA_GENERATION)
 end
 --------------------------------
@@ -441,6 +450,63 @@ function AddOn:GetDisplayedFlightTime(destSlot)
 	local estimate = AddOn:EstimateFlightTime(destSlot)
 	if estimate then
 		return estimate, true
+	end
+end
+--------------------------------
+-- TakeTaxiNode is SecureHook (post-call). The taxi hop list is often already
+-- gone, and RefreshAllData may have wiped session slots. Snapshot tooltip
+-- times while the taxi session is open; keep that snapshot when NumTaxiNodes
+-- is 0 so reverse/hop ≈ duration still exists at takeoff.
+local displayedFlightTimeBySlot = {}
+--------------------------------
+function AddOn:CacheDisplayedFlightTimes()
+	if not NumTaxiNodes then
+		return
+	end
+	local n = NumTaxiNodes()
+	if not n or n < 1 then
+		return
+	end
+	wipe(displayedFlightTimeBySlot)
+	for slot = 1, n do
+		local nodeType = TaxiNodeGetType and TaxiNodeGetType(slot)
+		if nodeType == "REACHABLE" then
+			local seconds, estimated = AddOn:GetDisplayedFlightTime(slot)
+			if seconds then
+				displayedFlightTimeBySlot[slot] = {
+					seconds = seconds,
+					estimated = not not estimated,
+					originID = AddOn:GetOriginTaxiNodeID(),
+					destID = AddOn:GetTaxiNodeIDForSlot(slot),
+				}
+			end
+		end
+	end
+end
+--------------------------------
+function AddOn:GetTakeoffFlightTime(destSlot)
+	destSlot = tonumber(destSlot)
+	if not destSlot or destSlot < 1 then
+		return
+	end
+	local rec = displayedFlightTimeBySlot[destSlot]
+	local originID = AddOn:GetOriginTaxiNodeID() or (rec and rec.originID)
+	local destID = AddOn:GetTaxiNodeIDForSlot(destSlot) or (rec and rec.destID)
+	if originID and destID then
+		local seconds, fromReverse = self:GetFlightTimeOrReverse(originID, destID)
+		if seconds then
+			return seconds, fromReverse, originID, destID
+		end
+	end
+	local seconds, estimated = AddOn:GetDisplayedFlightTime(destSlot)
+	if seconds then
+		return seconds, estimated, originID, destID
+	end
+	if rec and rec.seconds then
+		return rec.seconds, rec.estimated, rec.originID or originID, rec.destID or destID
+	end
+	if originID or destID then
+		return nil, nil, originID, destID
 	end
 end
 --------------------------------
