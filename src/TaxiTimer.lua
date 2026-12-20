@@ -1005,9 +1005,17 @@ function AddOn:StartFlightTimerBar(
 	hideStockVehicleLeaveButton()
 end
 --------------------------------
--- known is HasCompleteFlightData at takeoff/restore (forward time + path).
+-- Learning fade only when there is no usable duration. Reverse-time and
+-- hop-sum ≈ values keep the countdown; unknown forward path does not fade.
 local function isLearningFlightTimerState(state)
-	return state and not state.preview and not state.known
+	if not state or state.preview then
+		return false
+	end
+	local duration = tonumber(state.duration)
+	if duration and duration >= 1 then
+		return false
+	end
+	return true
 end
 --------------------------------
 function AddOn:RequestFlightTimerEarlyLanding()
@@ -1307,7 +1315,12 @@ function AddOn:OnFlightTimerOptionsClosed()
 		AddOn:UpdateFlightTimerMover()
 		return
 	end
-	AddOn:HideFlightTimerBar()
+	-- AceConfigDialog:CloseAll runs on ESC (CloseSpecialWindows). Only the
+	-- options preview may hide; a live flight timer must stay on screen.
+	if flightTimerState and flightTimerState.preview then
+		AddOn:HideFlightTimerBar()
+	end
+	AddOn:UpdateFlightTimerMover()
 end
 --------------------------------
 function AddOn:RefreshFlightTimerBarPreview()
@@ -1404,7 +1417,7 @@ function AddOn:InitTaxiTimer()
 	local AceConfigDialog = LibStub("AceConfigDialog-3.0", true)
 	if AceConfigDialog then
 		hooksecurefunc(AceConfigDialog, "Close", function(_, appName)
-			if appName == AddOn.name or appName == nil then
+			if appName == AddOn.name then
 				AddOn:OnFlightTimerOptionsClosed()
 			end
 		end)

@@ -226,6 +226,17 @@ function scenarios.pathMergeGen()
 	if localG ~= 1 then
 		fail(string.format("SetFlightPath must stamp generation 1, got %s", tostring(localG)))
 	end
+	local nAfterWrite = localN
+	alice:SetFlightPath(NODE_A, NODE_B, fine)
+	_, localN, localG = alice:GetFlightPathMeta(NODE_A, NODE_B)
+	if localN ~= nAfterWrite or localG ~= 1 then
+		fail("unchanged geometry must not rewrite the path record")
+	end
+	alice:SetFlightPath(NODE_A, NODE_B, coarse)
+	_, localN, localG = alice:GetFlightPathMeta(NODE_A, NODE_B)
+	if localN ~= nAfterWrite + 1 or localG ~= 1 then
+		fail("changed geometry must replace the stored path")
+	end
 	local rumor1 = alice:BuildPathRumorMessage(NODE_A, NODE_B)
 	if not rumor1 or rumor1.g ~= 1 then
 		fail("local flight rumor must include g")

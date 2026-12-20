@@ -281,6 +281,14 @@ function AddOn:OnTakeTaxiNode(index)
 
 	local originID = AddOn:GetOriginTaxiNodeID()
 	local destID = AddOn:GetTaxiNodeIDForSlot(index)
+	local seconds, approx, cachedOriginID, cachedDestID
+	if AddOn.GetTakeoffFlightTime then
+		seconds, approx, cachedOriginID, cachedDestID = AddOn:GetTakeoffFlightTime(index)
+	elseif AddOn.GetDisplayedFlightTime then
+		seconds, approx = AddOn:GetDisplayedFlightTime(index)
+	end
+	originID = originID or cachedOriginID
+	destID = destID or cachedDestID
 	if not originID or not destID or originID == destID then
 		return
 	end
@@ -292,8 +300,6 @@ function AddOn:OnTakeTaxiNode(index)
 	elseif TaxiNodeName then
 		destName = TaxiNodeName(index)
 	end
-
-	local flightTime = AddOn:GetFlightTimeOrReverse(originID, destID)
 	local known = AddOn:HasCompleteFlightData(originID, destID)
 	local numHops = GetNumRoutes and GetNumRoutes(index)
 	pending = {
@@ -302,9 +308,9 @@ function AddOn:OnTakeTaxiNode(index)
 		startTime = GetTime(),
 		confirmed = false,
 		invalid = false,
-		duration = flightTime or AddOn:EstimateFlightTime(index),
+		duration = tonumber(seconds) or 0,
 		destName = destName,
-		estimated = not known,
+		estimated = not known or not not approx,
 		numHops = tonumber(numHops),
 		known = known,
 	}
